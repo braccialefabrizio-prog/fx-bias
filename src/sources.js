@@ -133,7 +133,7 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, env = proces
         rows = [...new Map([...history, ...recent].filter(r => r.d && r.v != null).map(r => [r.d, r])).values()];
       }
       else if (s.provider === 'RBA') rows = parseRba(await http('https://www.rba.gov.au/statistics/tables/csv/f2-data.csv'), s.series);
-      else if (s.provider === 'SNB') rows = await snbYields(http, s.cube, from, today);
+      else if (s.provider === 'SNB') rows = await snbYields(http, s.cube, from);
       else if (s.provider === 'BOE') rows = await boeYields(http, from, today);
       else if (s.provider === 'RBNZ') {
         rows = await parseRbnz(await http(s.url, { as: 'buf' }), s.series);

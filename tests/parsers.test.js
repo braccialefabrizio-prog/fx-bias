@@ -81,9 +81,9 @@ test('BoE: seleziona la colonna spot 2 anni anche se l’ordine cambia', async (
 
 test('SNB: seleziona solo il debitore sovrano svizzero e la durata 2 anni', async () => {
   const { swissConfederation2y } = await import('../src/sovereign-yields.js');
-  const series = (issuer, tenor) => ({ header: [{ dimItem: issuer }, { dimItem: tenor }], values: [{ value: 0.3 }] });
-  const selected = series('Spot interest rates on Swiss Confederation bonds and euro area government bonds - Swiss Confederation bonds', '2 years');
-  assert.equal(swissConfederation2y({ timeseries: [series('Swiss Confederation bonds and euro area government bonds - Euro area government bonds', '2 years'), selected, series('Swiss Confederation bonds', '12 years')] }), selected);
+  const series = (currency, tenor) => ({ metadata: { key: 'EPB@SNB.rendeiduebd{' + currency + ',' + tenor + '}' } });
+  const selected = series('CHF', '2J');
+  assert.equal(swissConfederation2y({ timeseries: [series('EUR', '2J'), selected, series('CHF', '12J')] }), selected);
   assert.throws(() => swissConfederation2y({ timeseries: [selected, selected] }), /ambigua/);
 });
 

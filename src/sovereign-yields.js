@@ -47,29 +47,19 @@ export async function boeYields(http, start, today) {
   return [...result.values()].sort((a, b) => a.d.localeCompare(b.d));
 }
 
+// Identificativo restituito dalla SNB per "CHF Swiss Confederation bond issues / 2 years".
+const swiss2yKey = 'EPB@SNB.rendeiduebd{CHF,2J}';
+
 export function swissConfederation2y(cube) {
-  const twoYear = (cube.timeseries || []).filter(series =>
-    (series.header || []).some(item => /\b2[\s-]*(?:years?|yrs?)\b/i.test(item.dimItem) || /^2J$/i.test(item.dimItem)));
-  const candidates = twoYear.filter(series => (series.header || []).some(item => {
-    const leaf = String(item.dimItem).split(/\s+[-–—]\s+/).at(-1).trim();
-    return /^(?:Swiss )?Confederation(?: (?:government )?bond(?:s| issues)?)?$/i.test(leaf);
-  }) && series.values?.some(row => toNum(row.value) != null));
-  if (candidates.length !== 1) {
-    const details = (candidates.length ? candidates : twoYear).map(s => s.metadata?.key + ' ' + s.header.map(h => h.dimItem).join(' / '));
-    throw new Error('SNB: serie sovrana a 2 anni ambigua o assente. ' + details.join(' | '));
-  }
-  return candidates[0];
+  const matches = (cube.timeseries || []).filter(series => series.metadata?.key === swiss2yKey);
+  if (matches.length !== 1) throw new Error('SNB: serie sovrana a 2 anni ambigua o assente (' + swiss2yKey + ')');
+  return matches[0];
 }
 
-export async function snbYields(http, cubeId, start, today) {
+export async function snbYields(http, cubeId, start) {
   const base = 'https://data.snb.ch/api/cube/' + cubeId + '/data/json/en';
-  const sample = await http(base + '?fromDate=' + addDays(today, -10), { as: 'json' });
-  const target = swissConfederation2y(sample);
-  const ids = target.metadata?.key?.match(/\{([A-Za-z0-9_,.-]+)\}$/)?.[1]?.split(',');
-  if (!ids?.length) throw new Error('SNB: identificativo della serie a 2 anni assente');
-  const query = new URLSearchParams({ fromDate: start, dimSel: ids.map((id, k) => 'D' + k + '(' + id + ')').join(',') });
+  const query = new URLSearchParams({ fromDate: start, dimSel: 'D0(CHF),D1(2J)' });
   const series = swissConfederation2y(await http(base + '?' + query, { as: 'json' }));
-  if (series.metadata.key !== target.metadata.key) throw new Error('SNB: identificativi delle serie incoerenti');
   const rows = series.values.map(row => ({ d: row.date, v: toNum(row.value) }));
   rows.column = { how: series.metadata.key };
   return rows;
