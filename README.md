@@ -5,7 +5,7 @@ Generatore automatico di bias swing sulle 28 coppie G10. Il segnale di base usa 
 ## Come funziona
 
 ```
-GitHub Actions (ogni sera 21:45 UTC, a ogni CSV o report caricato)
+GitHub Actions (ogni sera alle 22:45, ora di Roma, a ogni CSV o report caricato)
   → import CSV da data/imports/          (src/imports.js)
   → download fonti ufficiali              (src/sources.js)
   → archivio punto-nel-tempo in data/     (src/store.js)

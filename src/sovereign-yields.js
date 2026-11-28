@@ -48,12 +48,16 @@ export async function boeYields(http, start, today) {
 }
 
 export function swissConfederation2y(cube) {
-  const candidates = (cube.timeseries || []).filter(series => {
-    const labels = (series.header || []).map(item => String(item.dimItem ?? ''));
-    return labels.some(item => /\bSwiss Confederation\b/i.test(item))
-      && labels.some(item => /\b2[\s-]*(?:years?|yrs?)\b/i.test(item) || /^2J$/i.test(item));
-  });
-  if (candidates.length !== 1) throw new Error('SNB: attesa una sola serie Confederazione a 2 anni, trovate ' + candidates.length);
+  const twoYear = (cube.timeseries || []).filter(series =>
+    (series.header || []).some(item => /\b2[\s-]*(?:years?|yrs?)\b/i.test(item.dimItem) || /^2J$/i.test(item.dimItem)));
+  const candidates = twoYear.filter(series => (series.header || []).some(item => {
+    const leaf = String(item.dimItem).split(/\s+[-–—]\s+/).at(-1).trim();
+    return /^(?:Swiss )?Confederation(?: (?:government )?bond(?:s| issues)?)?$/i.test(leaf);
+  }) && series.values?.some(row => toNum(row.value) != null));
+  if (candidates.length !== 1) {
+    const details = (candidates.length ? candidates : twoYear).map(s => s.metadata?.key + ' ' + s.header.map(h => h.dimItem).join(' / '));
+    throw new Error('SNB: serie sovrana a 2 anni ambigua o assente. ' + details.join(' | '));
+  }
   return candidates[0];
 }
 

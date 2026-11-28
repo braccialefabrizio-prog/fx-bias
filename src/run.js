@@ -46,7 +46,10 @@ export async function main() {
   } else health.sources = readJson(path.join(OUT, 'health.json'), {}).sources || [{ source: 'download', status: 'non eseguito', message: 'run offline' }];
 
   const REP = loadReports();
-  const S = { series: {}, cot: loadRecords('cot'), events: loadRecords('events'), macro: loadRecords('macro'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
+  const cot = loadRecords('cot').map(record => ({
+    ...record, available_at: src.cot.publishOverrides[record.report_date] || record.available_at
+  }));
+  const S = { series: {}, cot, events: loadRecords('events'), macro: loadRecords('macro'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
   health.reports = { count: REP.reports.length, banks: [...new Set(REP.reports.map(r => r.bank))], last: REP.reports.map(r => ({ bank: r.bank, series: r.series, date: r.date, url: r.url, retrieved_at: r.retrieved_at, ideas: (r.ideas || []).length })).slice(-12).reverse(), errors: REP.errors };
   for (const id of listSeries()) {
     const series = loadSeries(id);
