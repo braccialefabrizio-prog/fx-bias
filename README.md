@@ -1,0 +1,87 @@
+# Bias FX G10 · Easy Finance
+
+Generatore automatico di bias swing sulle 28 coppie G10. Il segnale di base usa solo i **differenziali dei tassi attesi**; macro, COT, retail e regime spiegano o mettono in dubbio la tesi senza pesi numerici. Un job GitHub scarica i dati ogni sera, calcola, valida con un backtest walk-forward e pubblica la dashboard su GitHub Pages.
+
+## Come funziona
+
+```
+GitHub Actions (ogni sera 21:45 UTC, a ogni CSV o report caricato)
+  → import CSV da data/imports/          (src/imports.js)
+  → download fonti ufficiali              (src/sources.js)
+  → archivio punto-nel-tempo in data/     (src/store.js)
+  → motore tassi + contesto + scheda      (src/engine.js)
+  → backtest walk-forward                 (src/backtest.js)
+  → JSON in site/data/ → branch gh-pages  (site/)
+```
+
+## Messa in funzione
+
+1. Crea un repository su GitHub e carica questa cartella (oppure lascia che lo faccia Claude dopo aver collegato GitHub).
+2. Il job pubblica la dashboard sul branch `gh-pages`. Se il sito non compare, una sola volta: **Settings → Pages → Deploy from a branch → gh-pages / (root)**.
+3. Facoltativo, in **Settings → Secrets and variables → Actions**:
+   - `FRED_API_KEY`: chiave gratuita FRED (senza, si usa il CSV pubblico di FRED);
+   - `MYFXBOOK_EMAIL`, `MYFXBOOK_PASSWORD`: abilitano il sentiment retail tramite l'API Myfxbook.
+4. **Actions → Aggiorna bias FX → Run workflow.** Il primo run scarica lo storico dal 2015 e scrive l'esito di ogni fonte in *Fonti e dati*.
+
+GitHub Pages è pubblico se il repository è pubblico. Per una dashboard privata serve un piano GitHub che consenta Pages su repository privati.
+
+## Fonti
+
+| Dato | Fonte | Stato della verifica |
+|---|---|---|
+| Cambi giornalieri (28 coppie) | BCE, tassi di riferimento delle 16:00 CET | formato documentato, da confermare al primo run |
+| 2y USD | FRED `DGS2` | letto live il 28/11/2026 |
+| 2y EUR | BCE, curva AAA area euro 2 anni (proxy Bund) | formato documentato |
+| 2y GBP | Bank of England IADB (codice in `config/sources.json`, da confermare) | formato documentato |
+| 2y JPY | Ministero delle Finanze giapponese | letto live |
+| 2y CHF | SNB data portal | formato documentato |
+| 2y CAD | Bank of Canada Valet | letto live |
+| 2y AUD | RBA tabella F2 | formato documentato |
+| 2y NZD | RBNZ B2 (codice serie da confermare) | formato documentato |
+| COT | CFTC Legacy Futures Only, non-commercial (USD = Dollar Index, proxy) | letto live |
+| Calendario e consenso | Forex Factory (consenso e precedente, non l'effettivo) | letto live |
+| Retail | Myfxbook (API con credenziali) | pagina pubblica letta live; API da credenziali |
+| S&P 500, VIX, WTI | FRED | formato documentato |
+| **Curve OIS / futures sui tassi** | nessuna fonte gratuita → **import CSV** `ois` | — |
+| **Effettivi macro e revisioni** | **import CSV** `macro_releases` | — |
+| **Livelli AMT (VAH, VAL, POC)** | **import CSV** `amt_levels` o inserimento manuale | — |
+| Metalli industriali | **import CSV** `commodities` (serie `COPPER`) | — |
+
+Qualunque fonte che fallisce compare in rosso in *Fonti e dati* con l'alternativa CSV. Le coppie senza tassi coerenti per entrambe le valute risultano "Dati insufficienti".
+
+## Report istituzionali
+
+I report entrano come file JSON in `data/reports/` (uno per report): banca, serie, data, link, momento della lettura, idee di trade (coppia, direzione, stato dichiarato nuova/confermata/chiusa, livelli se indicati, orizzonte), view per valuta e tesi riformulate, ciascuna con il proprio orizzonte ("non dichiarato" se il report non lo indica). Il job li valida, scarta i malformati e li unisce senza duplicati (chiave banca|serie|data).
+
+La lettura è un'attività programmata di Claude ogni sabato: apre la pagina pubblica del FX Weekly MUFG (rispettando robots.txt, niente PDF riservati), riformula il contenuto e scrive il file nel repository; il push avvia il job. Nella scheda della coppia: cosa dice la banca, se l'idea è nuova o confermata e da quando, e dove tassi e COT divergono.
+
+## Dove cambiare finestre e soglie
+
+`config/model.json`:
+
+- `horizons`: orizzonti in sedute (5 e 20);
+- `volWindow` e `minVolObs`: finestra della deviazione standard (252) e minimo di osservazioni;
+- `thresholds`: soglie di z (+0,5 / −0,5);
+- `rateMethods.allowProxy`: abilita o disabilita la proxy a 2 anni;
+- `cot`, `retail`, `macro`, `regime`: percentili, soglie di sbilanciamento, finestre.
+
+Quando cambi un parametro, aggiorna `version`: i segnali registrati restano attribuiti alla versione che li ha prodotti.
+
+## Import CSV
+
+Modelli in `templates/` e nella pagina *Import CSV*, che controlla unità e formato con un'anteprima. Il file controllato va caricato in `data/imports/`: il job parte da solo, acquisisce il file e lo sposta in `data/imports/processed/`.
+
+## Tracciabilità e validazione
+
+- Ogni osservazione conserva fonte, unità, data, momento di disponibilità (UTC), ultimo aggiornamento ed eventuali revisioni con la data in cui sono state viste.
+- Ogni run aggiunge i segnali a `data/signals/AAAA-MM.jsonl`, con timestamp, versione del modello, metodo e valori dei tassi usati.
+- Il backtest usa solo dati disponibili all'istante di ogni segnale (22:00 Roma), entra al fixing BCE successivo e valuta esiti non sovrapposti. Confronta solo tassi, + COT, + retail e + macro, un fattore alla volta, per metodo, coppia e orizzonte.
+
+## Comandi
+
+```
+npm test          # test di accettazione e parser
+npm run update    # percorso completo con download
+npm run offline   # ricalcolo senza download
+npm run demo      # dati SINTETICI in demo-data/ per provare la dashboard
+```
