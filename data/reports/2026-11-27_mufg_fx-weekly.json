@@ -1,0 +1,22 @@
+{
+  "bank": "MUFG",
+  "series": "FX Weekly",
+  "title": "FX Weekly",
+  "date": "2026-11-27",
+  "url": "https://www.mufgresearch.com/fx/fx-weekly-27-november-2026/",
+  "retrieved_at": "2026-11-28T16:15:00Z",
+  "method": "pagina pubblica letta da Claude (WebFetch, robots.txt rispettato); testo riformulato, nessuna citazione",
+  "ideas": [
+    { "pair": "USDCHF", "direction": "short", "status_declared": "confermata", "horizon": "non dichiarato" }
+  ],
+  "views": {
+    "USD": { "bias": -1, "note": "in leggero calo dopo il rally del mese; dicembre è storicamente il mese peggiore per il dollaro" },
+    "CHF": { "bias": 1, "note": "la stagionalità di dicembre favorisce il franco contro il dollaro" },
+    "EUR": { "bias": 1, "note": "vicino ai minimi dell'anno sotto 1,10, ma molte cattive notizie sono già nel prezzo" }
+  },
+  "theses": [
+    { "scope": ["USD", "CHF", "USDCHF"], "horizon": "dicembre 2026 (stagionalità)", "text": "A dicembre il dollaro ha la stagionalità negativa più netta del G10: in media fa peggio di circa 0,65% e scende in circa tre dicembri su quattro, con tendenza più marcata negli ultimi anni; il franco è tra le valute favorite contro il dollaro." },
+    { "scope": ["USD"], "horizon": "dicembre 2026 – inizio 2027", "text": "MUFG si aspetta almeno altri due rialzi Fed, a dicembre e a inizio 2027, che annullerebbero i tagli del 2025; i payrolls di novembre dovrebbero sostenere il prezzo di un rialzo di 25 pb a dicembre." },
+    { "scope": ["EUR"], "horizon": "non dichiarato", "text": "L'euro ha tenuto meglio ma resta vicino ai minimi dell'anno; per la banca il bilancio dei rischi può girare gradualmente a favore." }
+  ]
+}

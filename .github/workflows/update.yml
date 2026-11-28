@@ -1,0 +1,56 @@
+name: Aggiorna bias FX
+
+on:
+  schedule:
+    # ogni sera alle 21:45 UTC = 22:45 a Roma (ora solare), dopo la chiusura di New York. Cron sempre in UTC.
+    - cron: '45 21 * * *'
+  push:
+    branches: [main]
+    paths: ['data/imports/**', 'data/reports/**', 'config/**', 'src/**', 'site/*.js', 'site/*.css', 'site/*.html', '.github/workflows/**']
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fx-bias
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Test di accettazione
+        run: npm test
+      - name: Scarica dati, calcola bias e backtest
+        run: npm run update
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          MYFXBOOK_EMAIL: ${{ secrets.MYFXBOOK_EMAIL }}
+          MYFXBOOK_PASSWORD: ${{ secrets.MYFXBOOK_PASSWORD }}
+      - name: Salva i dati nel repository
+        run: |
+          git config user.name "fx-bias bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data site/data
+          git commit -m "Dati $(date -u +%Y-%m-%dT%H:%MZ) · run ${GITHUB_RUN_ID}" || echo "Nessuna modifica"
+          git pull --rebase --autostash origin main || true
+          git push
+      - name: Pubblica la dashboard sul branch gh-pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -rf /tmp/pages && cp -r site /tmp/pages && touch /tmp/pages/.nojekyll
+          cd /tmp/pages
+          git init -q -b gh-pages
+          git config user.name "fx-bias bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A && git commit -qm "Dashboard ${GITHUB_RUN_ID}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages

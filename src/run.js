@@ -1,0 +1,109 @@
+// Percorso completo: import CSV -> download fonti -> archivio -> motore -> backtest -> file della dashboard.
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT, DATA, readJson, writeJson, mergeSeries, mergeRecords, loadSeries, listSeries, loadRecords } from './store.js';
+import { fetchAll } from './sources.js';
+import { ingestImports } from './imports.js';
+import { computeAll } from './engine.js';
+import { runBacktest } from './backtest.js';
+import { addDays } from './util.js';
+import { loadReports } from './reports.js';
+
+const args = new Set(process.argv.slice(2));
+const cfg = readJson(path.join(ROOT, 'config', 'model.json'));
+const src = readJson(path.join(ROOT, 'config', 'sources.json'));
+const OUT = process.env.FXB_SITE_OUT ? path.resolve(process.env.FXB_SITE_OUT) : path.join(ROOT, 'site', 'data');
+const now = process.env.FXB_NOW || new Date().toISOString();
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+export async function main() {
+  const env = process.env;
+  const run = env.GITHUB_RUN_ID ? { id: env.GITHUB_RUN_ID, url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`, event: env.GITHUB_EVENT_NAME, attempt: env.GITHUB_RUN_ATTEMPT } : null;
+  const health = { generated_at: now, run, demo: args.has('--demo'), sources: [], imports: [], series: [] };
+  health.imports = ingestImports({ now, log });
+
+  if (!args.has('--offline')) {
+    const lastFx = loadSeries('fx.USD')?.obs.at(-1)?.d;
+    const isFirstRun = !lastFx;
+    const start = isFirstRun ? src.history_start : addDays(lastFx, -30);
+    log('download dal', start, isFirstRun ? '(primo run: storico completo)' : '');
+    const got = await fetchAll(cfg, src, { start, isFirstRun, log });
+    health.merge = [];
+    for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }
+    if (got.cot.length) mergeRecords('cot', got.cot, r => `${r.ccy}|${r.report_date}`);
+    if (got.events.length) {
+      // il consenso visto prima dell'evento non viene sovrascritto da letture successive
+      const prev = new Map(loadRecords('events').map(e => [e.id, e]));
+      mergeRecords('events', got.events.map(e => { const p = prev.get(e.id); return p?.consensus_seen_at ? { ...e, consensus: p.consensus, consensus_seen_at: p.consensus_seen_at } : e; }), e => e.id);
+    }
+    if (got.retail.length) mergeRecords('retail', got.retail, r => `${r.pair}|${r.time_utc}`);
+    health.sources = got.health;
+  } else health.sources = readJson(path.join(OUT, 'health.json'), {}).sources || [{ source: 'download', status: 'non eseguito', message: 'run offline' }];
+
+  const REP = loadReports();
+  const S = { series: {}, cot: loadRecords('cot'), events: loadRecords('events'), macro: loadRecords('macro'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
+  health.reports = { count: REP.reports.length, banks: [...new Set(REP.reports.map(r => r.bank))], last: REP.reports.map(r => ({ bank: r.bank, series: r.series, date: r.date, url: r.url, retrieved_at: r.retrieved_at, ideas: (r.ideas || []).length })).slice(-12).reverse(), errors: REP.errors };
+  for (const id of listSeries()) S.series[id] = loadSeries(id);
+  if (!S.series['fx.USD']) log('ATTENZIONE: cambi BCE assenti');
+
+  const sigDir = path.join(DATA(), 'signals'); fs.mkdirSync(sigDir, { recursive: true });
+  const prevSignals = lastSignals(sigDir);
+  const R = computeAll(S, cfg, { now, prevSignals });
+  const sameDay = prevSignals?.[0]?.signal_date === R.asOf && prevSignals?.[0]?.model_version === cfg.version;
+  if (!sameDay && R.signals.some(x => x.method)) fs.appendFileSync(path.join(sigDir, R.asOf.slice(0, 7) + '.jsonl'), R.signals.map(s => JSON.stringify(s)).join('\n') + '\n');
+  log('segnali', R.signals.length, 'al', R.asOf, sameDay ? '(già registrati per questa seduta)' : '');
+
+  const t0 = Date.now(); const BT = runBacktest(S, cfg); log('backtest', BT.detail.length, 'righe in', Date.now() - t0, 'ms');
+
+  // stato delle serie: obsolete, mancanti, proxy
+  for (const c of cfg.currencies) for (const id of ['fx.' + c, 'y2.' + c, 'ois.' + c]) {
+    if (id === 'fx.EUR') continue;
+    const s = S.series[id]; const lastD = s?.obs.at(-1)?.d || null;
+    const lag = lastD ? busDays(lastD, R.asOf) : null;
+    health.series.push({ id, desc: s?.meta.desc || id, source: s?.meta.source || null, unit: s?.meta.unit || null, proxy: !!s?.meta.proxy, imported: !!s?.meta.imported, verifica: s?.meta.verifica || null,
+      last_obs: lastD, available_at: s?.obs.at(-1)?.avail || null, updated: s?.meta.updated || null, count: s?.obs.length || 0, status: !s ? 'mancante' : lag > 3 ? 'obsoleto' : 'aggiornato', lag_sessions: lag });
+  }
+  const lastCot = Object.values(R.cot).filter(Boolean).map(c => c.report_date).sort().at(-1) || null;
+  health.records = { cot_last_report: lastCot, events_next: S.events.filter(e => e.time_utc > now).length, macro_releases: S.macro.length, retail_last: S.retail.map(r => r.time_utc).sort().at(-1) || null, amt_levels: S.amt.length };
+  const prevH = readJson(path.join(OUT, 'health.json'), {}); health.imports = [...health.imports, ...(prevH.imports || [])].slice(0, 50);
+
+  // integrità: nessuna osservazione, COT o report duplicato
+  const dup = arr => arr.length - new Set(arr).size;
+  health.integrity = { duplicate_obs: Object.values(S.series).reduce((a, x) => a + dup(x.obs.map(o => o.d)), 0), duplicate_cot: dup(S.cot.map(r => r.ccy + r.report_date)), duplicate_reports: dup(S.reports.map(r => r.id)), duplicate_events: dup(S.events.map(e => e.id)) };
+  for (const c of ['SP500', 'VIXCLS', 'DCOILWTICO', 'COPPER']) { const s = S.series['ctx.' + c]; health.series.push({ id: 'ctx.' + c, desc: s?.meta.desc || c, source: s?.meta.source || null, unit: s?.meta.unit || null, last_obs: s?.obs.at(-1)?.d || null, available_at: s?.obs.at(-1)?.avail || null, updated: s?.meta.updated || null, count: s?.obs.length || 0, status: !s ? 'mancante' : busDays(s.obs.at(-1).d, R.asOf) > 3 ? 'obsoleto' : 'aggiornato' }); }
+
+  fs.mkdirSync(path.join(OUT, 'pairs'), { recursive: true });
+  const rows = R.cards.map(c => ({ pair: c.pair, base: c.base, quote: c.quote, method: c.method, method_label: c.method_label, driver: c.driver, updated: c.rates_obs_date, divergent: c.divergent,
+    h: Object.fromEntries(cfg.horizons.map(h => [h, { status: c.horizons[h].status, D: c.horizons[h].D, delta: c.horizons[h].delta, z: c.horizons[h].z }])),
+    next_event: c.events.filter(e => !e.none).sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0] || null,
+    banks: (c.banks || []).filter(x => x.idea && x.idea.status !== 'chiusa' && !x.stale).map(x => ({ bank: x.bank, dir: x.idea.pair_dir, status: x.idea.status, date: x.date })) }));
+  // cosa è cambiato rispetto all'aggiornamento precedente
+  const prevL = readJson(path.join(OUT, 'latest.json'), null);
+  if (prevL && !prevL.demo && !args.has('--demo')) {
+    const pm = new Map(prevL.rows.map(r => [r.pair, r]));
+    const ch = { from: { generated_at: prevL.generated_at, as_of: prevL.as_of, run: prevH.run || null }, to: { generated_at: now, as_of: R.asOf, run: health.run },
+      status_changes: [], big_moves: [], new_obs: (health.merge || []).filter(m => m.added || m.revised).map(m => ({ id: m.id, added: m.added, revised: m.revised, last: m.last })),
+      cot: { from: prevH.records?.cot_last_report || null, to: health.records.cot_last_report },
+      reports_added: health.reports.last.filter(r => !(prevH.reports?.last || []).some(p => p.bank === r.bank && p.date === r.date && p.series === r.series)),
+      events_next: { from: prevH.records?.events_next ?? null, to: health.records.events_next }, integrity: health.integrity };
+    for (const r of rows) { const p = pm.get(r.pair); if (!p) continue; for (const h of cfg.horizons) { if (p.h[h]?.status !== r.h[h].status) ch.status_changes.push({ pair: r.pair, h, from: p.h[h]?.status, to: r.h[h].status, z_from: p.h[h]?.z, z_to: r.h[h].z }); else if (p.h[h]?.z != null && r.h[h].z != null && Math.abs(r.h[h].z - p.h[h].z) >= 0.25) ch.big_moves.push({ pair: r.pair, h, z_from: p.h[h].z, z_to: r.h[h].z, D_from: p.h[h].D, D_to: r.h[h].D }); } }
+    writeJson(path.join(OUT, 'changes.json'), ch);
+    const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
+  }
+  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), rows, cot: R.cot });
+  for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c });
+  writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });
+  writeJson(path.join(OUT, 'health.json'), health);
+  log('dashboard aggiornata in', path.relative(ROOT, OUT) || OUT);
+  const failed = health.sources.filter(x => x.status === 'errore').length;
+  if (failed) log(`ATTENZIONE: ${failed} fonti in errore, dettagli in Fonti e dati`);
+  return { R, BT, health };
+}
+function lastSignals(dir) {
+  const f = fs.readdirSync(dir).filter(x => x.endsWith('.jsonl')).sort().at(-1); if (!f) return null;
+  const lines = fs.readFileSync(path.join(dir, f), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const lastGen = lines.at(-1)?.generated_at; return lines.filter(l => l.generated_at === lastGen);
+}
+function busDays(a, b) { let n = 0, d = a; while (d < b && n < 60) { d = addDays(d, 1); const w = new Date(d + 'T12:00:00Z').getUTCDay(); if (w > 0 && w < 6) n++; } return n; }
+
+if (import.meta.url === `file://${process.argv[1]}`) main().catch(e => { console.error(e); process.exit(1); });

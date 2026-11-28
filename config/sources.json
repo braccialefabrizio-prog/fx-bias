@@ -1,0 +1,33 @@
+{
+  "_nota": "Fonti dati. 'verifica' indica cosa è stato controllato prima dell'integrazione: 'live' = risposta reale letta il 28/11/2026; 'formato documentato' = parser scritto sul formato pubblico ma non ancora ricevuto dal job; il primo run scrive l'esito in site/data/health.json.",
+  "history_start": "2015-01-01",
+  "fx": {
+    "provider": "ECB", "verifica": "formato documentato",
+    "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+JPY+GBP+CHF+CAD+AUD+NZD.EUR.SP00.A?format=csvdata&startPeriod={start}",
+    "unit": "unità di valuta per 1 EUR", "publish": { "time": "16:00", "tz": "Europe/Berlin", "dayOffset": 0 }
+  },
+  "yields2y": {
+    "USD": { "provider": "FRED", "series": "DGS2", "verifica": "live", "publish": { "time": "16:15", "tz": "America/New_York", "dayOffset": 1 } },
+    "EUR": { "provider": "ECB_YC", "series": "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y", "label": "curva AAA area euro (BCE), proxy del Bund 2y", "verifica": "formato documentato", "publish": { "time": "12:00", "tz": "Europe/Berlin", "dayOffset": 1 } },
+    "GBP": { "provider": "BOE", "series": "IUDSNPY", "label": "Gilt, par yield (codice da confermare: se il primo run segnala errore usare l'import CSV yields_2y)", "verifica": "formato documentato", "publish": { "time": "12:00", "tz": "Europe/London", "dayOffset": 1 } },
+    "JPY": { "provider": "MOF", "verifica": "live", "publish": { "time": "18:00", "tz": "Asia/Tokyo", "dayOffset": 0 } },
+    "CHF": { "provider": "SNB", "cube": "rendoblid", "dim": "2J", "verifica": "formato documentato", "publish": { "time": "12:00", "tz": "Europe/Zurich", "dayOffset": 1 } },
+    "CAD": { "provider": "BOC", "series": "BD.CDN.2YR.DQ.YLD", "verifica": "live", "publish": { "time": "18:00", "tz": "America/Toronto", "dayOffset": 0 } },
+    "AUD": { "provider": "RBA", "series": "FCMYGBAG2", "verifica": "formato documentato", "publish": { "time": "17:00", "tz": "Australia/Sydney", "dayOffset": 0 } },
+    "NZD": { "provider": "RBNZ", "series": "INM.DG102.N", "label": "codice serie da confermare al primo run", "verifica": "formato documentato", "publish": { "time": "15:00", "tz": "Pacific/Auckland", "dayOffset": 1 } }
+  },
+  "fred_context": {
+    "SP500": { "unit": "punti indice", "verifica": "formato documentato" },
+    "VIXCLS": { "unit": "punti indice", "verifica": "formato documentato" },
+    "DCOILWTICO": { "unit": "USD/barile", "verifica": "formato documentato" }
+  },
+  "cot": {
+    "provider": "CFTC", "dataset": "6dca-aqww", "report": "Legacy Futures Only", "verifica": "live",
+    "contracts": { "EUR": "099741", "GBP": "096742", "JPY": "097741", "CHF": "092741", "CAD": "090741", "AUD": "232741", "NZD": "112741", "USD": "098662" },
+    "usdProxyNote": "USD = contratto ICE US Dollar Index: proxy del suo paniere (EUR ~58%), non del dollaro contro le singole valute",
+    "publish": { "time": "15:30", "tz": "America/New_York", "dayOffset": 3 },
+    "publishOverrides": { "_nota": "date di pubblicazione spostate (festività/shutdown): report_date -> pubblicazione ISO" }
+  },
+  "calendar": { "provider": "ForexFactory", "urls": ["https://nfs.faireconomy.media/ff_calendar_thisweek.json"], "verifica": "live", "note": "contiene consenso e precedente, non il dato effettivo: l'effettivo arriva da import CSV macro_releases" },
+  "retail": { "provider": "Myfxbook", "verifica": "live (pagina pubblica, senza orario)", "secrets": ["MYFXBOOK_EMAIL", "MYFXBOOK_PASSWORD"], "note": "con le credenziali usa l'API ufficiale; senza, la lettura retail resta da import CSV" }
+}

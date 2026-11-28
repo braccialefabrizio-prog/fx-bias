@@ -1,0 +1,50 @@
+// Acquisizione dei CSV caricati in data/imports/: validazione, scrittura nelle serie, archiviazione del file.
+import fs from 'node:fs';
+import path from 'node:path';
+import { DATA, mergeSeries, mergeRecords } from './store.js';
+import { parseCsv, availableAt } from './util.js';
+import { SPECS, detectType, validate } from '../site/importspec.js';
+
+export function ingestImports({ now = new Date().toISOString(), log = console.log } = {}) {
+  const dir = path.join(DATA(), 'imports'); const done = path.join(dir, 'processed');
+  const report = [];
+  let files = []; try { files = fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith('.csv')); } catch { return report; }
+  for (const f of files) {
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    const [h, ...rows] = parseCsv(text);
+    const type = h ? detectType(h) : null;
+    if (!type) { report.push({ file: f, status: 'errore', message: 'intestazioni non riconosciute: usa un modello da templates/' }); continue; }
+    const head = h.map(x => x.trim());
+    const { ok, errors } = validate(type, rows.map(r => Object.fromEntries(head.map((k, i) => [k, r[i] ?? '']))));
+    const res = apply(type, ok, now);
+    report.push({ file: f, type, title: SPECS[type].title, rows_ok: ok.length, rows_error: errors.length, errors: errors.slice(0, 20), ...res, at: now, status: errors.length ? 'parziale' : 'ok' });
+    fs.mkdirSync(done, { recursive: true });
+    fs.renameSync(path.join(dir, f), path.join(done, now.slice(0, 10) + '_' + f));
+    log('import', f, type, ok.length, 'righe valide', errors.length, 'scartate');
+  }
+  return report;
+}
+
+function apply(type, rows, now) {
+  const by = (k) => rows.reduce((m, r) => ((m[r[k]] ||= []).push(r), m), {});
+  const end = d => availableAt(d, { time: '23:00', tz: 'Europe/Rome', dayOffset: 0 });
+  if (type === 'yields_2y') {
+    for (const [c, rs] of Object.entries(by('currency'))) mergeSeries(`y2.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Rendimento governativo 2 anni ${c}`, proxy: true, imported: true }, rs.map(r => ({ d: r.date, v: +r.yield_pct, avail: end(r.date) })), now);
+  } else if (type === 'ois') {
+    for (const [c, rs] of Object.entries(by('currency'))) {
+      const av = r => r.available_at_utc || end(r.date);
+      mergeSeries(`ois.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Tasso overnight atteso 3m con inizio fra 6m, ${c}`, imported: true }, rs.map(r => ({ d: r.date, v: +r.ois_fwd6m_pct, avail: av(r) })), now);
+      mergeSeries(`policy.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Tasso ufficiale ${c}` }, rs.filter(r => r.policy_rate_pct !== '').map(r => ({ d: r.date, v: +r.policy_rate_pct, avail: av(r) })), now);
+      mergeSeries(`oisavg.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Tasso medio atteso prossimi 6 mesi ${c}` }, rs.filter(r => r.ois_avg6m_pct !== '').map(r => ({ d: r.date, v: +r.ois_avg6m_pct, avail: av(r) })), now);
+    }
+  } else if (type === 'commodities') {
+    for (const [s, rs] of Object.entries(by('series'))) mergeSeries(`ctx.${s}`, { source: 'import CSV: ' + rs.at(-1).source, unit: rs.at(-1).unit, desc: s, imported: true }, rs.map(r => ({ d: r.date, v: +r.value, avail: end(r.date) })), now);
+  } else if (type === 'macro_releases') {
+    mergeRecords('macro', rows.map(r => ({ ccy: r.currency, indicator: r.indicator, period: r.period, time_utc: r.release_time_utc, consensus: r.consensus === '' ? null : +r.consensus, actual: +r.actual, previous: r.previous === '' ? null : +r.previous, previous_revised: r.previous_revised === '' ? null : +r.previous_revised, unit: r.unit, consensus_source: r.consensus_source || null, source: r.source || 'import CSV', imported_at: now })), r => `${r.ccy}|${r.indicator}|${r.period}`);
+  } else if (type === 'retail') {
+    mergeRecords('retail', rows.map(r => ({ pair: r.pair, time_utc: r.time_utc, long_pct: +r.long_pct, short_pct: +r.short_pct, source: r.source })), r => `${r.pair}|${r.time_utc}`);
+  } else if (type === 'amt_levels') {
+    mergeRecords('amt', rows.map(r => ({ pair: r.pair, session: r.session, vah: +r.vah, val: +r.val, poc: +r.poc, source: r.source, updated_at: r.updated_at_utc })), r => `${r.pair}|${r.session}`);
+  }
+  return {};
+}

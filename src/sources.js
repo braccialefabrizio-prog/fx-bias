@@ -1,0 +1,177 @@
+// Connettori alle fonti. Ogni parser è separato dal download per poterlo testare con dati reali salvati.
+import { availableAt, parseCsv, csvObjects, toNum, addDays } from './util.js';
+
+const UA = { 'User-Agent': 'fx-bias/1.0 (+github actions; uso personale di ricerca)', Accept: '*/*' };
+export async function http(url, { as = 'text', headers = {}, tries = 2 } = {}) {
+  let err;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await fetch(url, { headers: { ...UA, ...headers }, signal: AbortSignal.timeout(60000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return as === 'json' ? await r.json() : as === 'buf' ? Buffer.from(await r.arrayBuffer()) : await r.text();
+    } catch (e) { err = e; await new Promise(r => setTimeout(r, 1500 * (i + 1))); }
+  }
+  throw new Error(`${new URL(url).host}: ${err.message}`);
+}
+const MON = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+const isoFromDMonY = s => { const m = String(s).trim().match(/^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4})$/); return m ? `${m[3]}-${String(MON[m[2][0].toUpperCase() + m[2].slice(1, 3).toLowerCase()]).padStart(2, '0')}-${m[1].padStart(2, '0')}` : null; };
+const isoFromSlash = s => { const m = String(s).trim().match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/); return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null; };
+const withAvail = (rows, publish) => rows.filter(r => r.d && r.v != null).map(r => ({ ...r, avail: availableAt(r.d, publish) }));
+
+/* ---------- parser ---------- */
+export function parseEcbCsv(text) {
+  return csvObjects(text).map(r => ({ key: r.KEY, cur: r.CURRENCY, d: r.TIME_PERIOD, v: toNum(r.OBS_VALUE) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.d));
+}
+export function parseFredCsv(text, id) {
+  const rows = csvObjects(text); const dk = rows.length && ('observation_date' in rows[0] ? 'observation_date' : 'DATE');
+  return rows.map(r => ({ d: r[dk], v: toNum(r[id]) }));
+}
+export function parseFredApi(json) { return (json.observations || []).map(o => ({ d: o.date, v: toNum(o.value) })); }
+export function parseBoc(json, id) { return (json.observations || []).map(o => ({ d: o.d, v: toNum(o[id]?.v) })); }
+export function parseMof(text) {
+  const rows = parseCsv(text, ','); const hi = rows.findIndex(r => /^date$/i.test(r[0]?.trim()));
+  if (hi < 0) throw new Error('MOF: intestazione non trovata');
+  const c2 = rows[hi].findIndex(x => x.trim() === '2Y');
+  return rows.slice(hi + 1).map(r => ({ d: isoFromSlash(r[0]), v: toNum(r[c2]) }));
+}
+export function parseRba(text, id) {
+  const rows = parseCsv(text, ','); const si = rows.findIndex(r => /^series id$/i.test(r[0]?.trim()));
+  if (si < 0) throw new Error('RBA: riga Series ID non trovata');
+  const c = rows[si].findIndex(x => x.trim() === id); if (c < 0) throw new Error('RBA: serie ' + id + ' assente');
+  return rows.slice(si + 1).map(r => ({ d: isoFromDMonY(r[0]), v: toNum(r[c]) }));
+}
+export function parseSnb(text, dim) {
+  const rows = parseCsv(text, ';'); const hi = rows.findIndex(r => /^date$/i.test(r[0]?.trim()));
+  if (hi < 0) throw new Error('SNB: intestazione non trovata');
+  return rows.slice(hi + 1).filter(r => r[1]?.trim() === dim).map(r => ({ d: r[0].trim().length === 7 ? null : r[0].trim(), v: toNum(r[2]) }));
+}
+export function parseBoe(text, code) {
+  const rows = csvObjects(text, ',');
+  return rows.map(r => ({ d: isoFromDMonY(r.DATE), v: toNum(r[code]) }));
+}
+export async function parseRbnz(buf, id) {
+  const XLSX = (await import('xlsx')).default;
+  const wb = XLSX.read(buf, { type: 'buffer', cellDates: true });
+  const ws = wb.Sheets.Data || wb.Sheets[wb.SheetNames[0]];
+  return rbnzFromRows(XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null }), id);
+}
+/** Tabella B2: cerca la colonna per codice serie; se manca, per intestazione "2 year" sotto i titoli di Stato. */
+export function rbnzFromRows(rows, id) {
+  const si = rows.findIndex(r => /series id/i.test(String(r?.[0] ?? '')));
+  if (si < 0) throw new Error('RBNZ: riga Series Id non trovata');
+  let c = rows[si].findIndex(x => String(x ?? '').trim() === id), how = 'codice ' + id;
+  const head = rows.slice(0, si).map(r => { const out = []; let last = ''; for (let k = 0; k < (r?.length || 0); k++) { const v = String(r[k] ?? '').trim(); if (v) last = v; out.push(k ? last : v); } return out; });
+  if (c < 0) {
+    const width = rows[si].length;
+    for (let k = 1; k < width; k++) {
+      const txt = head.map(r => r[k] || '').join(' | ');
+      if (/government bond/i.test(txt) && /(^|\|)\s*2\s*-?\s*y(ea)?rs?\b/i.test(txt)) { c = k; how = `intestazione "${txt}" (codice ${rows[si][k]})`; break; }
+    }
+  }
+  if (c < 0) { const cand = rows[si].map((x, k) => k && /2/.test(head.map(r => r[k] || '').join(' ')) ? `${x}: ${head.map(r => r[k] || '').filter(Boolean).join(' / ')}` : null).filter(Boolean).slice(0, 12); throw new Error('RBNZ: colonna 2 anni non trovata. Candidati: ' + cand.join(' ; ')); }
+  const toIso = v => v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === 'number' ? new Date(Date.UTC(1899, 11, 30) + v * 864e5).toISOString().slice(0, 10) : null;
+  const out = rows.slice(si + 1).map(r => ({ d: toIso(r?.[0]), v: toNum(r?.[c]) })).filter(r => r.d);
+  out.column = { index: c, id: rows[si][c], how };
+  return out;
+}
+export function parseCftc(json, contracts, publish, overrides = {}) {
+  const byCode = Object.fromEntries(Object.entries(contracts).map(([c, k]) => [k, c]));
+  return json.map(r => {
+    const ccy = byCode[r.cftc_contract_market_code]; if (!ccy) return null;
+    const d = String(r.report_date_as_yyyy_mm_dd).slice(0, 10);
+    const L = toNum(r.noncomm_positions_long_all), S = toNum(r.noncomm_positions_short_all), OI = toNum(r.open_interest_all);
+    return { ccy, report_date: d, available_at: overrides[d] || availableAt(d, publish), long: L, short: S, net: L - S, oi: OI,
+      d_long: toNum(r.change_in_noncomm_long_all), d_short: toNum(r.change_in_noncomm_short_all), market: r.market_and_exchange_names, source: 'CFTC Legacy Futures Only' };
+  }).filter(Boolean);
+}
+export function parseForexFactory(json, fetchedAt) {
+  const CC = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD'];
+  return (json || []).filter(e => CC.includes(e.country)).map(e => {
+    const t = new Date(e.date).toISOString();
+    return { id: `${e.country}|${e.title}|${t}`, ccy: e.country, title: e.title, time_utc: t, impact: String(e.impact || '').toLowerCase(),
+      consensus: e.forecast || null, previous: e.previous || null,
+      // il consenso conta solo se visto prima dell'uscita del dato
+      consensus_seen_at: e.forecast && fetchedAt < t ? fetchedAt : null, source: 'Forex Factory' };
+  });
+}
+export function parseMyfxbook(json, fetchedAt) {
+  return (json.symbols || []).map(s => ({ pair: String(s.name).toUpperCase(), long_pct: toNum(s.longPercentage), short_pct: toNum(s.shortPercentage), time_utc: fetchedAt, source: 'Myfxbook community outlook (API)', time_note: 'orario = momento della lettura: il provider non pubblica l’orario del dato' }));
+}
+
+/* ---------- download ---------- */
+export async function fetchAll(cfg, src, { start, isFirstRun, env = process.env, log = console.log }) {
+  const out = { series: [], cot: [], events: [], retail: [], health: [] };
+  const ok = (name, info) => out.health.push({ source: name, status: 'ok', ...info });
+  const ko = (name, e, extra = {}) => { out.health.push({ source: name, status: 'errore', message: String(e.message || e).slice(0, 300), ...extra }); log('ERRORE', name, e.message); };
+  const fetchedAt = new Date().toISOString();
+
+  // Cambi BCE (riferimento delle 16:00 CET), tutte le valute contro EUR
+  try {
+    const rows = parseEcbCsv(await http(src.fx.url.replace('{start}', start)));
+    for (const c of cfg.currencies.filter(c => c !== 'EUR')) {
+      const obs = withAvail(rows.filter(r => r.cur === c), src.fx.publish);
+      out.series.push({ id: `fx.${c}`, meta: { source: 'BCE, tassi di riferimento', unit: `${c} per 1 EUR`, desc: `EUR/${c} fixing BCE`, verifica: src.fx.verifica }, obs });
+    }
+    ok('BCE cambi', { rows: rows.length, last: rows.at(-1)?.d });
+  } catch (e) { ko('BCE cambi', e); }
+
+  // Rendimenti a 2 anni
+  for (const [c, s] of Object.entries(src.yields2y)) {
+    const name = `${s.provider} 2y ${c}`;
+    try {
+      let rows;
+      if (s.provider === 'FRED') rows = await fred(s.series, start, env);
+      else if (s.provider === 'ECB_YC') rows = parseEcbCsv(await http(`https://data-api.ecb.europa.eu/service/data/${s.series}?format=csvdata&startPeriod=${start}`));
+      else if (s.provider === 'BOC') rows = parseBoc(await http(`https://www.bankofcanada.ca/valet/observations/${s.series}/json?start_date=${start}`, { as: 'json' }), s.series);
+      else if (s.provider === 'MOF') rows = parseMof(await http(`https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/${isFirstRun ? 'historical/jgbcme_all' : 'jgbcme'}.csv`));
+      else if (s.provider === 'RBA') rows = parseRba(await http('https://www.rba.gov.au/statistics/tables/csv/f2-data.csv'), s.series);
+      else if (s.provider === 'SNB') rows = parseSnb(await http(`https://data.snb.ch/api/cube/${s.cube}/data/csv/en?fromDate=${start}`), s.dim);
+      else if (s.provider === 'BOE') { const f = new Date(start + 'T00:00:00Z'); const ds = `${String(f.getUTCDate()).padStart(2, '0')}/${Object.keys(MON)[f.getUTCMonth()]}/${f.getUTCFullYear()}`; rows = parseBoe(await http(`https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=${ds}&Dateto=now&SeriesCodes=${s.series}&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N`), s.series); }
+      else if (s.provider === 'RBNZ') rows = await parseRbnz(await http('https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily.xlsx', { as: 'buf' }), s.series);
+      const col = rows.column; rows = rows.filter(r => r.d && r.d >= start); rows.column = col;
+      if (!rows.some(r => r.v != null)) throw new Error('nessun valore numerico');
+      out.series.push({ id: `y2.${c}`, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: `Rendimento governativo 2 anni ${c}`, proxy: true, verifica: s.verifica }, obs: withAvail(rows, s.publish) });
+      ok(name, { rows: rows.length, last: rows.at(-1)?.d, ...(rows.column ? { message: 'colonna usata: ' + rows.column.how } : {}) });
+    } catch (e) { ko(name, e, { fallback: 'import CSV yields_2y' }); }
+  }
+
+  // Contesto: azionario, volatilità, petrolio (FRED)
+  for (const id of Object.keys(src.fred_context)) {
+    try { const rows = (await fred(id, start, env)).filter(r => r.d >= start); out.series.push({ id: `ctx.${id}`, meta: { source: 'FRED', unit: src.fred_context[id].unit, desc: id }, obs: withAvail(rows, { time: '09:00', tz: 'America/New_York', dayOffset: 1 }) }); ok('FRED ' + id, { rows: rows.length, last: rows.at(-1)?.d }); }
+    catch (e) { ko('FRED ' + id, e); }
+  }
+
+  // COT CFTC Legacy Futures Only, non-commercial
+  try {
+    const codes = Object.values(src.cot.contracts).map(c => `'${c}'`).join(',');
+    const sel = 'report_date_as_yyyy_mm_dd,cftc_contract_market_code,market_and_exchange_names,noncomm_positions_long_all,noncomm_positions_short_all,open_interest_all,change_in_noncomm_long_all,change_in_noncomm_short_all';
+    const url = `https://publicreporting.cftc.gov/resource/${src.cot.dataset}.json?$select=${sel}&$where=${encodeURIComponent(`cftc_contract_market_code in(${codes}) AND report_date_as_yyyy_mm_dd >= '${start}'`)}&$order=report_date_as_yyyy_mm_dd&$limit=50000`;
+    out.cot = parseCftc(await http(url, { as: 'json' }), src.cot.contracts, src.cot.publish, src.cot.publishOverrides);
+    ok('CFTC COT', { rows: out.cot.length, last: out.cot.at(-1)?.report_date });
+  } catch (e) { ko('CFTC COT', e); }
+
+  // Calendario (consenso e precedente)
+  for (const u of src.calendar.urls) {
+    try { const ev = parseForexFactory(await http(u, { as: 'json' }), fetchedAt); out.events.push(...ev); ok('Forex Factory', { rows: ev.length }); }
+    catch (e) { ko('Forex Factory', e, { fallback: 'import CSV macro_releases' }); }
+  }
+
+  // Retail (solo con credenziali)
+  if (env.MYFXBOOK_EMAIL && env.MYFXBOOK_PASSWORD) {
+    try {
+      const login = await http(`https://www.myfxbook.com/api/login.json?email=${encodeURIComponent(env.MYFXBOOK_EMAIL)}&password=${encodeURIComponent(env.MYFXBOOK_PASSWORD)}`, { as: 'json' });
+      if (login.error) throw new Error('login rifiutato');
+      const j = await http(`https://www.myfxbook.com/api/get-community-outlook.json?session=${encodeURIComponent(login.session)}`, { as: 'json' });
+      out.retail = parseMyfxbook(j, fetchedAt);
+      http(`https://www.myfxbook.com/api/logout.json?session=${encodeURIComponent(login.session)}`).catch(() => {});
+      ok('Myfxbook retail', { rows: out.retail.length });
+    } catch (e) { ko('Myfxbook retail', e, { fallback: 'import CSV retail' }); }
+  } else out.health.push({ source: 'Myfxbook retail', status: 'credenziali mancanti', message: 'aggiungi i secret MYFXBOOK_EMAIL e MYFXBOOK_PASSWORD oppure importa il CSV retail' });
+
+  return out;
+}
+async function fred(id, start, env) {
+  if (env.FRED_API_KEY) return parseFredApi(await http(`https://api.stlouisfed.org/fred/series/observations?series_id=${id}&api_key=${env.FRED_API_KEY}&file_type=json&observation_start=${start}`, { as: 'json' }));
+  return parseFredCsv(await http(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${start}`), id);
+}
+export { addDays };

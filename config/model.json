@@ -1,0 +1,22 @@
+{
+  "_nota": "Parametri del modello. Finestre e soglie sono IPOTESI da verificare nel backtest: cambiarle qui crea una nuova versione del modello (aggiorna 'version').",
+  "version": "rates-v1.0",
+  "currencies": ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD"],
+  "pairOrder": ["EUR", "GBP", "AUD", "NZD", "USD", "CAD", "CHF", "JPY"],
+  "horizons": [5, 20],
+  "volWindow": 252,
+  "minVolObs": 120,
+  "thresholds": { "bullish": 0.5, "bearish": -0.5 },
+  "rateMethods": {
+    "_nota": "ois = tasso overnight atteso su 3 mesi con inizio fra 6 mesi (import CSV). proxy2y = rendimento governativo a 2 anni. Le due serie restano separate.",
+    "preferred": "ois",
+    "allowProxy": true,
+    "maxStaleDays": 4
+  },
+  "signalTime": { "_nota": "ora di generazione del segnale, Europe/Rome", "hour": 22, "minute": 0 },
+  "cot": { "percentileWeeks": 156, "crowdedHigh": 90, "crowdedLow": 10 },
+  "retail": { "imbalancePct": 60, "minObsForValidation": 30 },
+  "macro": { "surpriseLookbackObs": 24, "recentSessions": 5 },
+  "regime": { "window": 60, "minAbsCorr": 0.2, "drivers": { "rates": true, "risk": "SP500", "oil": "DCOILWTICO", "metals": "COPPER" } },
+  "backtest": { "startDate": "2016-01-01", "minSignalsForReport": 10 }
+}

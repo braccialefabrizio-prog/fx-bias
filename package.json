@@ -1,0 +1,19 @@
+{
+  "name": "fx-bias",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Generatore di bias FX G10 basato sui tassi attesi, con contesto macro, COT, retail e validazione walk-forward",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "update": "node src/run.js",
+    "offline": "node src/run.js --offline",
+    "demo": "FXB_DATA=demo-data node scripts/demo.js && FXB_DATA=demo-data node src/run.js --offline --demo"
+  },
+  "dependencies": {
+    "xlsx": "0.18.5"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "bank": "MUFG",
+  "series": "FX Weekly",
+  "title": "FX Weekly – AI & G10 FX implications",
+  "date": "2026-11-20",
+  "url": "https://www.mufgresearch.com/fx/fx-weekly-20-november-2026/",
+  "retrieved_at": "2026-11-28T16:20:00Z",
+  "method": "pagina pubblica letta da Claude (WebFetch, robots.txt rispettato); testo riformulato, nessuna citazione",
+  "ideas": [
+    { "pair": "USDCHF", "direction": "short", "status_declared": "nuova", "horizon": "non dichiarato" },
+    { "pair": "AUDJPY", "direction": "short", "status_declared": "chiusa", "horizon": "non dichiarato", "note": "presa di profitto" }
+  ],
+  "views": {
+    "USD": { "bias": -1, "note": "valuta più forte del G10 dal picco del Nasdaq del 6/10; può indebolirsi se il mercato mette in dubbio i rialzi Fed prezzati" },
+    "CHF": { "bias": 1, "note": "difensivo come lo yen; tra le valute che guadagnerebbero da un dollaro in calo" }
+  },
+  "theses": [
+    { "scope": ["USD"], "horizon": "2027 (rialzi Fed)", "text": "Il catalizzatore più probabile per un dollaro più debole è una revisione al ribasso dei rialzi Fed attesi per il 2027." },
+    { "scope": ["USDCHF"], "horizon": "non dichiarato", "text": "USD/CHF è tra le coppie più legate ai tassi USA: il nuovo short punta su un indebolimento del dollaro contro il franco." }
+  ]
+}
