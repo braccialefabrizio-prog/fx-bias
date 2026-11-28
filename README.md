@@ -17,7 +17,7 @@ GitHub Actions (ogni sera 21:45 UTC, a ogni CSV o report caricato)
 ## Messa in funzione
 
 1. Crea un repository su GitHub e carica questa cartella (oppure lascia che lo faccia Claude dopo aver collegato GitHub).
-2. Il job pubblica la dashboard sul branch `gh-pages`. Se il sito non compare, una sola volta: **Settings → Pages → Deploy from a branch → gh-pages / (root)**.
+2. Il job salva i file della dashboard sul branch `gh-pages`. Per attivare il sito pubblico seleziona **Settings → Pages → Source → GitHub Actions**, poi esegui il workflow. Ogni aggiornamento successivo pubblica la nuova dashboard.
 3. Facoltativo, in **Settings → Secrets and variables → Actions**:
    - `FRED_API_KEY`: chiave gratuita FRED (senza, si usa il CSV pubblico di FRED);
    - `MYFXBOOK_EMAIL`, `MYFXBOOK_PASSWORD`: abilitano il sentiment retail tramite l'API Myfxbook.
@@ -32,12 +32,12 @@ GitHub Pages è pubblico se il repository è pubblico. Per una dashboard privata
 | Cambi giornalieri (28 coppie) | BCE, tassi di riferimento delle 16:00 CET | formato documentato, da confermare al primo run |
 | 2y USD | FRED `DGS2` | letto live il 28/11/2026 |
 | 2y EUR | BCE, curva AAA area euro 2 anni (proxy Bund) | formato documentato |
-| 2y GBP | Bank of England IADB (codice in `config/sources.json`, da confermare) | formato documentato |
+| 2y GBP | Bank of England, curva nominale spot dei gilt a 2 anni | formato documentato |
 | 2y JPY | Ministero delle Finanze giapponese | letto live |
 | 2y CHF | SNB data portal | formato documentato |
 | 2y CAD | Bank of Canada Valet | letto live |
 | 2y AUD | RBA tabella F2 | formato documentato |
-| 2y NZD | RBNZ B2 (codice serie da confermare) | formato documentato |
+| 2y NZD | RBNZ B2 Daily close, INM.DG102.NZZCF | formato documentato |
 | COT | CFTC Legacy Futures Only, non-commercial (USD = Dollar Index, proxy) | letto live |
 | Calendario e consenso | Forex Factory (consenso e precedente, non l'effettivo) | letto live |
 | Retail | Myfxbook (API con credenziali) | pagina pubblica letta live; API da credenziali |

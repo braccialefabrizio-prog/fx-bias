@@ -1,4 +1,5 @@
 // Connettori alle fonti. Ogni parser è separato dal download per poterlo testare con dati reali salvati.
+import { boeYields, snbYields } from './sovereign-yields.js';
 import { availableAt, parseCsv, csvObjects, toNum, addDays } from './util.js';
 
 const UA = { 'User-Agent': 'fx-bias/1.0 (+github actions; uso personale di ricerca)', Accept: '*/*' };
@@ -99,7 +100,7 @@ export function parseMyfxbook(json, fetchedAt) {
 }
 
 /* ---------- download ---------- */
-export async function fetchAll(cfg, src, { start, isFirstRun, env = process.env, log = console.log }) {
+export async function fetchAll(cfg, src, { start, yieldStarts = {}, env = process.env, log = console.log }) {
   const out = { series: [], cot: [], events: [], retail: [], health: [] };
   const ok = (name, info) => out.health.push({ source: name, status: 'ok', ...info });
   const ko = (name, e, extra = {}) => { out.health.push({ source: name, status: 'errore', message: String(e.message || e).slice(0, 300), ...extra }); log('ERRORE', name, e.message); };
@@ -119,16 +120,31 @@ export async function fetchAll(cfg, src, { start, isFirstRun, env = process.env,
   for (const [c, s] of Object.entries(src.yields2y)) {
     const name = `${s.provider} 2y ${c}`;
     try {
+      const from = yieldStarts[c] || start;
+      const today = fetchedAt.slice(0, 10);
       let rows;
-      if (s.provider === 'FRED') rows = await fred(s.series, start, env);
-      else if (s.provider === 'ECB_YC') rows = parseEcbCsv(await http(`https://data-api.ecb.europa.eu/service/data/${s.series}?format=csvdata&startPeriod=${start}`));
-      else if (s.provider === 'BOC') rows = parseBoc(await http(`https://www.bankofcanada.ca/valet/observations/${s.series}/json?start_date=${start}`, { as: 'json' }), s.series);
-      else if (s.provider === 'MOF') rows = parseMof(await http(`https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/${isFirstRun ? 'historical/jgbcme_all' : 'jgbcme'}.csv`));
+      if (s.provider === 'FRED') rows = await fred(s.series, from, env);
+      else if (s.provider === 'ECB_YC') rows = parseEcbCsv(await http(`https://data-api.ecb.europa.eu/service/data/${s.series}?format=csvdata&startPeriod=${from}`));
+      else if (s.provider === 'BOC') rows = parseBoc(await http(`https://www.bankofcanada.ca/valet/observations/${s.series}/json?start_date=${from}`, { as: 'json' }), s.series);
+      else if (s.provider === 'MOF') {
+        const base = 'https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/';
+        const history = from < addDays(today, -45) ? parseMof(await http(base + 'historical/jgbcme_all.csv')) : [];
+        const recent = parseMof(await http(base + 'jgbcme.csv'));
+        rows = [...new Map([...history, ...recent].filter(r => r.d && r.v != null).map(r => [r.d, r])).values()];
+      }
       else if (s.provider === 'RBA') rows = parseRba(await http('https://www.rba.gov.au/statistics/tables/csv/f2-data.csv'), s.series);
-      else if (s.provider === 'SNB') rows = parseSnb(await http(`https://data.snb.ch/api/cube/${s.cube}/data/csv/en?fromDate=${start}`), s.dim);
-      else if (s.provider === 'BOE') { const f = new Date(start + 'T00:00:00Z'); const ds = `${String(f.getUTCDate()).padStart(2, '0')}/${Object.keys(MON)[f.getUTCMonth()]}/${f.getUTCFullYear()}`; rows = parseBoe(await http(`https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=${ds}&Dateto=now&SeriesCodes=${s.series}&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N`), s.series); }
-      else if (s.provider === 'RBNZ') rows = await parseRbnz(await http('https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily.xlsx', { as: 'buf' }), s.series);
-      const col = rows.column; rows = rows.filter(r => r.d && r.d >= start); rows.column = col;
+      else if (s.provider === 'SNB') rows = await snbYields(http, s.cube, from, today);
+      else if (s.provider === 'BOE') rows = await boeYields(http, from, today);
+      else if (s.provider === 'RBNZ') {
+        rows = await parseRbnz(await http(s.url, { as: 'buf' }), s.series);
+        if (from < '2018-01-01') {
+          try {
+            const history = await parseRbnz(await http(s.archive, { as: 'buf' }), s.series);
+            rows.unshift(...history.filter(r => r.d < '2018-01-01'));
+          } catch (e) { log('RBNZ archivio 1985–2017', e.message); }
+        }
+      }
+      const col = rows.column; rows = rows.filter(r => r.d && r.d >= from && r.v != null).sort((a, b) => a.d.localeCompare(b.d)); rows.column = col;
       if (!rows.some(r => r.v != null)) throw new Error('nessun valore numerico');
       out.series.push({ id: `y2.${c}`, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: `Rendimento governativo 2 anni ${c}`, proxy: true, verifica: s.verifica }, obs: withAvail(rows, s.publish) });
       ok(name, { rows: rows.length, last: rows.at(-1)?.d, ...(rows.column ? { message: 'colonna usata: ' + rows.column.how } : {}) });

@@ -27,7 +27,12 @@ export async function main() {
     const isFirstRun = !lastFx;
     const start = isFirstRun ? src.history_start : addDays(lastFx, -30);
     log('download dal', start, isFirstRun ? '(primo run: storico completo)' : '');
-    const got = await fetchAll(cfg, src, { start, isFirstRun, log });
+    const yieldStarts = {};
+    for (const c of Object.keys(src.yields2y)) {
+      const last = loadSeries('y2.' + c)?.obs.at(-1)?.d;
+      yieldStarts[c] = last ? addDays(last, -30) : src.history_start;
+    }
+    const got = await fetchAll(cfg, src, { start, yieldStarts, log });
     health.merge = [];
     for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }
     if (got.cot.length) mergeRecords('cot', got.cot, r => `${r.ccy}|${r.report_date}`);
@@ -43,7 +48,10 @@ export async function main() {
   const REP = loadReports();
   const S = { series: {}, cot: loadRecords('cot'), events: loadRecords('events'), macro: loadRecords('macro'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
   health.reports = { count: REP.reports.length, banks: [...new Set(REP.reports.map(r => r.bank))], last: REP.reports.map(r => ({ bank: r.bank, series: r.series, date: r.date, url: r.url, retrieved_at: r.retrieved_at, ideas: (r.ideas || []).length })).slice(-12).reverse(), errors: REP.errors };
-  for (const id of listSeries()) S.series[id] = loadSeries(id);
+  for (const id of listSeries()) {
+    const series = loadSeries(id);
+    if (series?.obs.length) S.series[id] = series;
+  }
   if (!S.series['fx.USD']) log('ATTENZIONE: cambi BCE assenti');
 
   const sigDir = path.join(DATA(), 'signals'); fs.mkdirSync(sigDir, { recursive: true });

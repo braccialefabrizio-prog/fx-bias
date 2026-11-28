@@ -2,8 +2,8 @@ name: Aggiorna bias FX
 
 on:
   schedule:
-    # ogni sera alle 21:45 UTC = 22:45 a Roma (ora solare), dopo la chiusura di New York. Cron sempre in UTC.
-    - cron: '45 21 * * *'
+    - cron: '45 22 * * *'
+      timezone: Europe/Rome
   push:
     branches: [main]
     paths: ['data/imports/**', 'data/reports/**', 'config/**', 'src/**', 'site/*.js', 'site/*.css', 'site/*.html', '.github/workflows/**']
@@ -20,6 +20,8 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      pages_enabled: ${{ steps.pages.outputs.enabled }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,3 +56,27 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add -A && git commit -qm "Dashboard ${GITHUB_RUN_ID}"
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+
+      - name: Verifica se GitHub Pages è attivo
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "enabled=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.has_pages')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.pages.outputs.enabled == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: update
+    if: needs.update.outputs.pages_enabled == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

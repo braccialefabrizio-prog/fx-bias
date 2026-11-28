@@ -71,3 +71,25 @@ test('Report: validazione, stato nuova/confermata e divergenze', async () => {
   assert.ok(d.out.some(x => /opposti alla lettura ribassista/.test(x)) && d.out.some(x => /neutrali/.test(x)));
   assert.equal(reportsForPair([r20, r27], 'USDCHF', '2026-11-21')[0].idea.status_text, 'nuova nel report del 20/11/2026');
 });
+
+test('BoE: seleziona la colonna spot 2 anni anche se l’ordine cambia', async () => {
+  const { boeSpot2y } = await import('../src/sovereign-yields.js');
+  const date = new Date('2026-11-25T00:00:00Z');
+  assert.deepEqual(boeSpot2y([['Years', 1, 3, 5, '2.0'], [date, 1.5, 3.5, 5.5, 2.5]]), [{ d: '2026-11-25', v: 2.5 }]);
+  assert.throws(() => boeSpot2y([['Years', 1, 3, 5], [date, 1.5, 3.5, 5.5]]), /2 anni/);
+});
+
+test('SNB: seleziona solo il debitore sovrano svizzero e la durata 2 anni', async () => {
+  const { swissConfederation2y } = await import('../src/sovereign-yields.js');
+  const series = (issuer, tenor) => ({ header: [{ dimItem: issuer }, { dimItem: tenor }] });
+  const selected = series('Swiss Confederation bonds', '2 years');
+  assert.equal(swissConfederation2y({ timeseries: [series('Euro area government bonds', '2 years'), selected, series('Swiss Confederation bonds', '12 years')] }), selected);
+  assert.throws(() => swissConfederation2y({ timeseries: [selected, selected] }), /una sola/);
+});
+
+test('COT: il report del Thanksgiving rimane indisponibile fino alla pubblicazione del lunedì', async () => {
+  const { readFileSync } = await import('node:fs');
+  const config = JSON.parse(readFileSync(new URL('../config/sources.json', import.meta.url)));
+  const [report] = parseCftc([{ cftc_contract_market_code: '099741', report_date_as_yyyy_mm_dd: '2026-11-24' }], config.cot.contracts, config.cot.publish, config.cot.publishOverrides);
+  assert.equal(report.available_at, '2026-11-30T20:30:00.000Z');
+});

@@ -11,7 +11,14 @@ const file = id => path.join(SER(), id.replace(/[^A-Za-z0-9_.-]/g, '_') + '.json
 export function readJson(p, dflt) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; } }
 export function writeJson(p, obj, pretty = false) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, JSON.stringify(obj, null, pretty ? 2 : 0)); }
 
-export function loadSeries(id) { return readJson(file(id), null); }
+export function loadSeries(id) {
+  const series = readJson(file(id), null);
+  // Il primo run aveva il gilt IUDSNPY a 5 anni e il vecchio cubo SNB.
+  // Lo storico Git conserva gli originali. Le due nuove fonti ripartono da serie vuote.
+  if (id === 'y2.GBP' && series?.meta.source?.startsWith('BOE – Gilt, par yield (codice da confermare')) return null;
+  if (id === 'y2.CHF' && series?.meta.source === 'SNB') return null;
+  return series;
+}
 export function listSeries() { try { return fs.readdirSync(SER()).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)); } catch { return []; } }
 
 /**
