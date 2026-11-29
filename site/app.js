@@ -29,6 +29,7 @@ async function route() {
     $('#demo').hidden = !L.demo;
     if (/^[A-Z]{6}$/.test(h)) m.innerHTML = await viewPair(h, L);
     else if (h === 'fonti') m.innerHTML = await viewSources();
+    else if (h === 'banche') m.innerHTML = await viewBanks();
     else if (h === 'validazione') m.innerHTML = await viewBacktest(L);
     else if (h === 'import') m.innerHTML = viewImport();
     else m.innerHTML = viewRanking(L);
@@ -59,8 +60,8 @@ function viewRanking(L) {
    <label style="display:flex;gap:8px;align-items:center;min-height:44px;color:var(--ink)"><input type="checkbox" id="f-div" style="min-height:0;width:20px;height:20px"${state.div ? ' checked' : ''}> solo orizzonti divergenti</label>
    <span class="mut small" style="margin-left:auto">${rows.length} coppie</span>
   </div>
-  <div class="scroll"><table class="stack"><thead><tr><th>Coppia</th>${H.map(x => `<th>Bias ${x}</th>`).join('')}<th class="n">Diff. bp</th><th class="n">Δ${h} bp</th><th>z ${h}</th><th>Driver principale</th><th>Prossimo evento</th><th>Dati tassi al</th></tr></thead><tbody>
-  ${rows.map(r => `<tr class="rowlink" data-go="${r.pair}"><td class="pair"><a href="#${r.pair}">${fmtPair(r.pair)}</a>${r.method === 'proxy2y' ? ' <span class="chip px" title="Proxy rendimenti governativi a 2 anni">proxy 2y</span>' : ''}${r.divergent ? '<br><span class="flag">divergenti</span>' : ''}</td>${H.map(x => `<td>${chip(r.h[x].status)}</td>`).join('')}<td class="n">${sg(r.h[h].D, 0)}</td><td class="n ${r.h[h].delta > 0 ? 'up' : r.h[h].delta < 0 ? 'dn' : ''}">${sg(r.h[h].delta)}</td><td>${zb(r.h[h].z)} <span class="small">${sg(r.h[h].z, 2)}</span></td><td>${esc(r.driver)}${(r.banks || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'} ${esc(x.date.split('-').reverse().join('/'))}</span>`).join('')}</td><td>${ev(r.next_event)}</td><td class="n">${dIt(r.updated)}</td></tr>`).join('') || `<tr><td colspan="9" class="mut">Nessuna coppia con questi filtri.</td></tr>`}
+  <div class="scroll"><table class="stack"><thead><tr><th>Coppia</th>${H.map(x => `<th>Bias ${x}</th>`).join('')}<th>Banche tattico</th><th>Banche 1–3m</th><th class="n">Diff. bp</th><th class="n">Δ${h} bp</th><th>z ${h}</th><th>Driver principale</th><th>Prossimo evento</th><th>Dati tassi al</th></tr></thead><tbody>
+  ${rows.map(r => `<tr class="rowlink" data-go="${r.pair}"><td class="pair"><a href="#${r.pair}">${fmtPair(r.pair)}</a>${r.method === 'proxy2y' ? ' <span class="chip px" title="Proxy rendimenti governativi a 2 anni">proxy 2y</span>' : ''}${r.divergent ? '<br><span class="flag">divergenti</span>' : ''}</td>${H.map(x => `<td>${chip(r.h[x].status)}</td>`).join('')}<td>${bchip(r.bank?.tattico)}</td><td>${bchip(r.bank?.m1_3)}</td><td class="n">${sg(r.h[h].D, 0)}</td><td class="n ${r.h[h].delta > 0 ? 'up' : r.h[h].delta < 0 ? 'dn' : ''}">${sg(r.h[h].delta)}</td><td>${zb(r.h[h].z)} <span class="small">${sg(r.h[h].z, 2)}</span></td><td>${esc(r.driver)}${(r.bank_ideas || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'}${x.source === 'modello' ? ' · modello' : ''}</span>`).join('')}${(r.banks || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'} ${esc(x.date.split('-').reverse().join('/'))}</span>`).join('')}</td><td>${ev(r.next_event)}</td><td class="n">${dIt(r.updated)}</td></tr>`).join('') || `<tr><td colspan="11" class="mut">Nessuna coppia con questi filtri.</td></tr>`}
   </tbody></table></div></section>`;
 }
 
@@ -78,6 +79,7 @@ async function viewPair(p, L) {
   <p class="verdict">${verdict}${c.amt_text ? ' ' + esc(c.amt_text.replace(/^Bias macro [^,]+, /, 'Timing: ')) : ''}</p>
   <div class="g2"><div>
    <div class="blk" style="margin-top:0;border:0;padding:0"><h2>Perché ${esc(c.base)} è favorito o sfavorito rispetto a ${esc(c.quote)}</h2>${list(c.why, 'Dati insufficienti per il differenziale.')}</div>
+   ${bankLayerBlock(c)}
    ${bankBlock(c)}
    <div class="blk"><h2>Cosa è cambiato e cosa è già avvenuto</h2>${list(c.changed, 'Primo report per questa coppia o nessun movimento rilevante.')}</div>
    <div class="blk"><h2>Cambio e differenziale</h2><p class="mut small">Sopra il cambio ${fmtPair(p)} (fixing BCE), sotto il differenziale ${esc(c.base)}−${esc(c.quote)} in punti base. Stesse date.</p><div class="fig" id="fig"><div class="tip" id="tip"></div></div></div>
@@ -93,6 +95,32 @@ async function viewPair(p, L) {
    <div class="blk"><h2>Regime</h2>${c.regime ? `<table><thead><tr><th>Driver</th><th class="n">ρ ${c.regime.window}s</th><th class="n">1ª metà</th><th class="n">2ª metà</th><th>Stabile</th></tr></thead><tbody>${c.regime.drivers.map(d => `<tr><td>${esc(d.label)}</td><td class="n">${d.r ?? '–'}</td><td class="n">${d.r_first ?? '–'}</td><td class="n">${d.r_second ?? '–'}</td><td>${d.stable ? '<span class="st-ok">sì</span>' : 'no'}</td></tr>`).join('')}</tbody></table>` : '<p class="mut">Non calcolabile.</p>'}</div>
    ${c.missing?.length ? `<div class="blk"><h2>Informazioni non disponibili</h2>${list(c.missing)}</div>` : ''}
   </div></div></section>`;
+}
+const HL = { tattico: 'Tattico', m1_3: '1–3 mesi', m6_12: '6–12 mesi' };
+const bchip = b => !b || b.label === 'dati_insufficienti' ? '<span class="mut small">–</span>' : `<span class="chip ${CLS[b.label]}" title="${esc(b.basis || '')}">${LAB[b.label]} ${sg(b.score, 1)}</span>`;
+const vtxt = v => v == null ? '–' : (v > 0 ? '+' : '') + v;
+function bankLayerBlock(c) {
+  const L = c.bank_layer; if (!L) return '';
+  const dd = d => d ? d.split('-').reverse().join('/') : '–';
+  const hasBias = Object.values(L.bias).some(b => b.label !== 'dati_insufficienti');
+  return `<div class="blk"><h2>Consenso banche</h2>
+   ${hasBias ? `<div class="scroll"><table><thead><tr><th>Orizzonte</th><th>Bias banche</th><th>Base del calcolo</th></tr></thead><tbody>${Object.entries(L.bias).map(([h, b]) => `<tr><td>${HL[h]}</td><td>${bchip(b)}</td><td class="small">${esc(b.basis || 'nessuna view recente')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Nessuna view recente delle banche sulle due valute.</p>'}
+   ${L.ideas.open.length ? `<h3 style="margin:12px 0 6px;font:600 16px Outfit,sans-serif">Idee aperte</h3><ul>${L.ideas.open.map(i => `<li><b>${esc(i.bank)}</b> ${i.pair_dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} ${esc(i.pair.slice(0, 3) + '/' + i.pair.slice(3))}${i.source === 'modello' ? ` <span class="chip">modello${i.model_name ? ' ' + esc(i.model_name) : ''}</span>` : ''} · ${esc(i.status_text)}${i.instrument === 'opzione' ? ' · opzione' : ''} · ${[i.entry != null && 'ingresso ' + i.entry, i.target != null && 'target ' + i.target, i.stop != null && 'stop ' + i.stop, i.expiry && 'scadenza ' + i.expiry].filter(Boolean).map(esc).join(', ') || 'livelli non indicati'} · orizzonte: ${esc(i.horizon || 'non dichiarato')} <span class="small mut">(${esc(i.report || '')} del ${dd(i.report_date)})</span></li>`).join('')}</ul>` : ''}
+   ${L.revisions.length ? `<h3 style="margin:12px 0 6px;font:600 16px Outfit,sans-serif">View cambiate</h3><ul>${L.revisions.map(r => `<li>${esc(r.text)}</li>`).join('')}</ul>` : ''}
+   ${L.conf.length ? `<div class="pros" style="margin-top:8px"><b>Tassi e COT confermano</b><ul>${L.conf.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+   ${L.contra.length ? `<div class="cons" style="margin-top:8px"><b>Tassi e COT contrastano</b><ul>${L.contra.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+   ${L.ideas.closed.length ? `<p class="small mut" style="margin-top:8px">Idee chiuse in archivio: ${L.ideas.closed.map(i => esc(`${i.bank} ${i.direction} ${i.pair}${i.result ? ' (' + i.result + ')' : ''}`)).join(' · ')}</p>` : ''}
+   <p class="small mut" style="margin-top:6px">View estratte dai report caricati su Drive e riformulate; i PDF non vengono pubblicati. Scala da −2 a +2 per valuta; il bias di coppia è la differenza tra le due valute.</p></div>`;
+}
+async function viewBanks() {
+  let B; try { B = await get('data/banks.json'); } catch { return `<section class="band"><p class="empty">View delle banche non ancora disponibili.</p></section>`; }
+  const C = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD'], Hs = B.horizons || ['tattico', 'm1_3', 'm6_12'];
+  const cell = x => { if (!x?.n) return '<td class="mut small">–</td>'; const cls = x.mean >= 0.75 ? 'up' : x.mean <= -0.75 ? 'dn' : ''; return `<td><span class="chip ${cls}">${sg(x.mean, 1)}</span> <span class="small mut">${x.n} ${x.n === 1 ? 'banca' : 'banche'}</span><br><span class="small">${x.items.map(i => `<span title="${esc(i.note || '')}">${esc(i.bank)} ${vtxt(i.v)}${i.prev != null && i.prev !== i.v ? ` <span class="st-warn">(era ${vtxt(i.prev)})</span>` : ''}</span>`).join(' · ')}</span></td>`; };
+  return `<section class="band"><div class="head"><div><h1>Consenso delle banche</h1><p>View per valuta da −2 (bearish) a +2 (bullish), per orizzonte, dall'ultimo report di ciascuna banca ancora valido. Passa il mouse su una banca per leggere la sua nota; "era" indica una view cambiata rispetto al report precedente.</p></div></div>
+  <div class="scroll"><table class="stack"><thead><tr><th>Valuta</th>${Hs.map(h => `<th>${HL[h]}</th>`).join('')}</tr></thead><tbody>${C.map(c => `<tr><td><b>${c}</b></td>${Hs.map(h => cell(B.currencies[c]?.[h])).join('')}</tr>`).join('')}</tbody></table></div>
+  <h2 style="font-size:22px;margin:24px 0 8px">Ultimo report per banca</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>Banca</th><th>Report</th><th>Data</th><th>Sintesi</th><th class="n">Report in archivio</th></tr></thead><tbody>${(B.banks || []).map(b => `<tr><td><b>${esc(b.bank)}</b></td><td>${esc(b.title)}</td><td>${dIt(b.last_date)}</td><td class="small">${esc(b.summary)}</td><td class="n">${b.reports}</td></tr>`).join('')}</tbody></table></div>
+  <p class="small mut" style="margin-top:12px">Dati aggiornati ogni domenica sera dai report caricati su Drive. Aggiornato il ${rome(B.generated_at)}.</p></section>`;
 }
 function bankBlock(c) {
   const B = c.banks || []; if (!B.length) return `<div class="blk"><h2>Report istituzionali</h2><p class="mut">Nessun report recente su ${esc(c.base)} o ${esc(c.quote)}.</p></div>`;

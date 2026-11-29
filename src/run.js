@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, DATA, readJson, writeJson, mergeSeries, mergeRecords, loadSeries, listSeries, loadRecords } from './store.js';
-import { fetchAll } from './sources.js';
+import { fetchAll, http } from './sources.js';
+import { fetchBankViews, loadBankViews, buildBankLayer, HORIZONS } from './bankviews.js';
 import { ingestImports } from './imports.js';
 import { computeAll } from './engine.js';
 import { runBacktest } from './backtest.js';
@@ -43,6 +44,7 @@ export async function main() {
     }
     if (got.retail.length) mergeRecords('retail', got.retail, r => `${r.pair}|${r.time_utc}`);
     health.sources = got.health;
+    health.sources.push(await fetchBankViews(src.bank_views, http, log));
   } else health.sources = readJson(path.join(OUT, 'health.json'), {}).sources || [{ source: 'download', status: 'non eseguito', message: 'run offline' }];
 
   const REP = loadReports();
@@ -63,6 +65,11 @@ export async function main() {
   const sameDay = prevSignals?.[0]?.signal_date === R.asOf && prevSignals?.[0]?.model_version === cfg.version;
   if (!sameDay && R.signals.some(x => x.method)) fs.appendFileSync(path.join(sigDir, R.asOf.slice(0, 7) + '.jsonl'), R.signals.map(s => JSON.stringify(s)).join('\n') + '\n');
   log('segnali', R.signals.length, 'al', R.asOf, sameDay ? '(già registrati per questa seduta)' : '');
+
+  // view delle banche: consenso per valuta e orizzonte, bias di coppia, idee, conferme da tassi e COT
+  const BV = loadBankViews();
+  const BL = buildBankLayer(BV, R.asOf, R.cards, src.bank_views?.maxAgeDays);
+  health.bank_views = { count: BV.length, banks: BL.banks };
 
   const t0 = Date.now(); const BT = runBacktest(S, cfg); log('backtest', BT.detail.length, 'righe in', Date.now() - t0, 'ms');
 
@@ -87,7 +94,9 @@ export async function main() {
   const rows = R.cards.map(c => ({ pair: c.pair, base: c.base, quote: c.quote, method: c.method, method_label: c.method_label, driver: c.driver, updated: c.rates_obs_date, divergent: c.divergent,
     h: Object.fromEntries(cfg.horizons.map(h => [h, { status: c.horizons[h].status, D: c.horizons[h].D, delta: c.horizons[h].delta, z: c.horizons[h].z }])),
     next_event: c.events.filter(e => !e.none).sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0] || null,
-    banks: (c.banks || []).filter(x => x.idea && x.idea.status !== 'chiusa' && !x.stale).map(x => ({ bank: x.bank, dir: x.idea.pair_dir, status: x.idea.status, date: x.date })) }));
+    banks: (c.banks || []).filter(x => x.idea && x.idea.status !== 'chiusa' && !x.stale).map(x => ({ bank: x.bank, dir: x.idea.pair_dir, status: x.idea.status, date: x.date })),
+    bank: Object.fromEntries(HORIZONS.map(h => [h, BL.pairs[c.pair].bias[h]])),
+    bank_ideas: BL.pairs[c.pair].ideas.open.map(i => ({ bank: i.bank, dir: i.pair_dir, status: i.status, source: i.source || 'discrezionale', date: i.report_date })) }));
   // cosa è cambiato rispetto all'aggiornamento precedente
   const prevL = readJson(path.join(OUT, 'latest.json'), null);
   if (prevL && !prevL.demo && !args.has('--demo')) {
@@ -102,7 +111,8 @@ export async function main() {
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
   writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), rows, cot: R.cot });
-  for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c });
+  for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
+  writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS });
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });
   writeJson(path.join(OUT, 'health.json'), health);
   log('dashboard aggiornata in', path.relative(ROOT, OUT) || OUT);
