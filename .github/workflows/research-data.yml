@@ -1,0 +1,50 @@
+name: Ricerca - scarica tassi a breve
+
+# Solo per l'analisi: scarica i file grezzi delle fonti ufficiali in research/raw/.
+# Non modifica il generatore e non pubblica nulla sul sito.
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: ['.github/workflows/research-data.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  scarica:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scarica i file grezzi
+        run: |
+          mkdir -p research/raw
+          cd research/raw
+          get() { curl -sSfL --retry 2 -A "fx-bias research (github actions)" -o "$1" "$2" && echo "OK  $1" || echo "ERR $1  $2"; }
+          # USA: Treasury 3 mesi, 6 mesi, 1 anno (FRED)
+          for s in DGS3MO DGS6MO DGS1; do get "fred_$s.csv" "https://fred.stlouisfed.org/graph/fredgraph.csv?id=$s&cosd=2014-01-01"; done
+          # Area euro: curva AAA BCE, 3 mesi, 6 mesi, 1 anno
+          for t in 3M 6M 1Y; do get "ecb_yc_$t.csv" "https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_$t?format=csvdata&startPeriod=2014-01-01"; done
+          # Canada: buoni del Tesoro (gruppo completo)
+          get "boc_tbill_all.csv" "https://www.bankofcanada.ca/valet/observations/group/tbill_all/csv?start_date=2014-01-01"
+          # Australia: RBA F1 (OIS 1/3/6 mesi, BAB, Treasury Note) e F2
+          get "rba_f1.csv" "https://www.rba.gov.au/statistics/tables/csv/f1-data.csv"
+          get "rba_f1_hist.xls" "https://www.rba.gov.au/statistics/tables/xls-hist/f01dhist.xls"
+          # Regno Unito: curve Bank of England (OIS e gilt), ultimo mese e archivi
+          B=https://www.bankofengland.co.uk/-/media/boe/files/statistics/yield-curves
+          get "boe_latest.zip" "$B/latest-yield-curve-data.zip"
+          get "boe_ois_archive.zip" "$B/oisddata.zip"
+          get "boe_glc_nominal_archive.zip" "$B/glcnominalddata.zip"
+          # Giappone: JGB 1 e 2 anni (Ministero delle Finanze)
+          get "mof_jgb_all.csv" "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/historical/jgbcme_all.csv"
+          get "mof_jgb_recent.csv" "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv"
+          ls -la
+      - name: Salva nel repository
+        run: |
+          git config user.name "fx-bias bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add research
+          git commit -m "Ricerca: file grezzi tassi a breve $(date -u +%Y-%m-%dT%H:%MZ)" || echo "Nessuna modifica"
+          git pull --rebase --autostash origin main || true
+          git push
