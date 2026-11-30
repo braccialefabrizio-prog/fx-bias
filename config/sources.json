@@ -162,7 +162,7 @@
   },
   "bank_views": {
     "_nota": "Link al solo file bank_views.json nella cartella Drive ReportBanche, condiviso 'chiunque abbia il link'. Formato: https://drive.google.com/uc?export=download&id=ID_DEL_FILE. Vuoto = sezione banche spenta.",
-    "url": "",
+    "url": "https://drive.google.com/uc?export=download&id=1N8lI7U4gSDDut3XgBGeT-6SSaZFvag_1",
     "maxAgeDays": {
       "tattico": 10,
       "m1_3": 35,
