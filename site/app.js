@@ -120,7 +120,7 @@ async function viewBanks() {
   <div class="scroll"><table class="stack"><thead><tr><th>Valuta</th>${Hs.map(h => `<th>${HL[h]}</th>`).join('')}</tr></thead><tbody>${C.map(c => `<tr><td><b>${c}</b></td>${Hs.map(h => cell(B.currencies[c]?.[h])).join('')}</tr>`).join('')}</tbody></table></div>
   <h2 style="font-size:22px;margin:24px 0 8px">Ultimo report per banca</h2>
   <div class="scroll"><table class="stack"><thead><tr><th>Banca</th><th>Report</th><th>Data</th><th>Sintesi</th><th class="n">Report in archivio</th></tr></thead><tbody>${(B.banks || []).map(b => `<tr><td><b>${esc(b.bank)}</b></td><td>${esc(b.title)}</td><td>${dIt(b.last_date)}</td><td class="small">${esc(b.summary)}</td><td class="n">${b.reports}</td></tr>`).join('')}</tbody></table></div>
-  <p class="small mut" style="margin-top:12px">Dati aggiornati ogni domenica sera dai report caricati su Drive. Aggiornato il ${rome(B.generated_at)}.</p></section>`;
+  <p class="small mut" style="margin-top:12px">Dati aggiornati ogni domenica sera dai report caricati su Drive. Aggiornato il ${rome(B.generated_at)}.${B.export?.file ? ` Esportazione in uso: ${esc(B.export.file)}${B.export.updated_at ? ` (generata il ${rome(B.export.updated_at)})` : ''}.` : ''}</p></section>`;
 }
 function bankBlock(c) {
   const B = c.banks || []; if (!B.length) return `<div class="blk"><h2>Report istituzionali</h2><p class="mut">Nessun report recente su ${esc(c.base)} o ${esc(c.quote)}.</p></div>`;

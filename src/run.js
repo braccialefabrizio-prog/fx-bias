@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, DATA, readJson, writeJson, mergeSeries, mergeRecords, loadSeries, listSeries, loadRecords } from './store.js';
 import { fetchAll, http } from './sources.js';
-import { fetchBankViews, loadBankViews, buildBankLayer, HORIZONS } from './bankviews.js';
+import { fetchBankViews, loadBankViews, loadBankViewsMeta, buildBankLayer, HORIZONS } from './bankviews.js';
 import { ingestImports } from './imports.js';
 import { computeAll } from './engine.js';
 import { runBacktest } from './backtest.js';
@@ -69,7 +69,7 @@ export async function main() {
   // view delle banche: consenso per valuta e orizzonte, bias di coppia, idee, conferme da tassi e COT
   const BV = loadBankViews();
   const BL = buildBankLayer(BV, R.asOf, R.cards, src.bank_views?.maxAgeDays);
-  health.bank_views = { count: BV.length, banks: BL.banks };
+  health.bank_views = { count: BV.length, banks: BL.banks, export: loadBankViewsMeta() };
 
   const t0 = Date.now(); const BT = runBacktest(S, cfg); log('backtest', BT.detail.length, 'righe in', Date.now() - t0, 'ms');
 
@@ -112,7 +112,7 @@ export async function main() {
   }
   writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), rows, cot: R.cot });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
-  writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS });
+  writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });
   writeJson(path.join(OUT, 'health.json'), health);
   log('dashboard aggiornata in', path.relative(ROOT, OUT) || OUT);

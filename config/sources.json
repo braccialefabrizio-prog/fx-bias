@@ -161,7 +161,8 @@
     "note": "con le credenziali usa l'API ufficiale; senza, la lettura retail resta da import CSV"
   },
   "bank_views": {
-    "_nota": "Link al solo file bank_views.json nella cartella Drive ReportBanche, condiviso 'chiunque abbia il link'. Formato: https://drive.google.com/uc?export=download&id=ID_DEL_FILE. Vuoto = sezione banche spenta.",
+    "_nota": "Cartella Drive ReportBanche/pubblico, condivisa 'chiunque abbia il link': contiene solo le esportazioni bank_views_pubblico_AAAAMMGG-HHMM.json (mai PDF). Il sito usa la più recente valida; se è difettosa usa la precedente o l'ultima copia salvata. 'url' (file singolo del formato 1) serve solo finché la cartella non ha fornito un'esportazione, poi si può svuotare.",
+    "folder_id": "18csrpNQVLoBz_BpCMHzvr0333xzIOeAT",
     "url": "https://drive.google.com/uc?export=download&id=1N8lI7U4gSDDut3XgBGeT-6SSaZFvag_1",
     "maxAgeDays": {
       "tattico": 10,

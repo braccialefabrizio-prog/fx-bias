@@ -1,6 +1,9 @@
-// View delle banche: file bank_views.json scritto ogni domenica dall'attività che legge i PDF su Google Drive.
-// Qui: download (link di condivisione del solo file JSON), validazione, consenso per valuta e orizzonte,
-// bias di coppia, idee aperte, revisioni e confronto con tassi e COT. I PDF non passano mai da qui.
+// View delle banche. Ogni domenica l'attività che legge i PDF su Google Drive scrive due esportazioni:
+//  - interna  (ReportBanche/interno, privata): include note di estrazione e ID dei PDF, non lascia mai Drive;
+//  - pubblica (ReportBanche/pubblico, condivisa con link): solo view e motivazioni destinate al sito.
+// Qui: scelta dell'esportazione pubblica valida più recente, controllo di riservatezza, validazione,
+// consenso per valuta e orizzonte, bias di coppia, idee aperte, revisioni e confronto con tassi e COT.
+// Se l'esportazione nuova è difettosa resta in uso l'ultima copia valida. I PDF non passano mai da qui.
 import path from 'node:path';
 import { DATA, readJson, writeJson } from './store.js';
 
@@ -12,22 +15,127 @@ const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 const vOk = v => v == null || [-2, -1, 0, 1, 2].includes(v);
 const it = d => String(d || '').split('-').reverse().join('/');
 
-/** Scarica bank_views.json dal link Drive configurato; in caso di errore resta valida l'ultima copia salvata. */
+export const PUBLIC_SCHEMA = 'bank_views_pubblico/2';
+export const PUBLIC_NAME = /^bank_views_pubblico_(\d{8}-\d{4})\.json$/;
+const SRC = 'View banche (Drive)';
+const DL = id => `https://drive.google.com/uc?export=download&id=${id}`;
+// Campi che possono stare solo nell'esportazione interna.
+const INTERNAL_KEYS = ['note_interne', 'notes', 'drive_file_id', 'file_id', 'fileId', 'source_file', 'pdf', 'pdf_name', 'estratto', 'excerpt'];
+const IDEA_KEYS = ['pair', 'direction', 'status', 'source', 'model_name', 'instrument', 'entry', 'target', 'stop', 'expiry', 'horizon', 'opened', 'result', 'motivo_sito'];
+
+/** Controllo di riservatezza su un'esportazione pubblica: nessun campo interno, link, nome di PDF o ID di file. */
+export function privacyCheck(j) {
+  const bad = [];
+  const walk = (o, p) => {
+    if (Array.isArray(o)) return o.forEach((v, i) => walk(v, `${p}[${i}]`));
+    if (o && typeof o === 'object') return Object.entries(o).forEach(([k, v]) => { if (INTERNAL_KEYS.includes(k)) bad.push(`campo interno ${p}.${k}`); walk(v, `${p}.${k}`); });
+    if (typeof o !== 'string') return;
+    if (/https?:\/\/|drive\.google|docs\.google|www\./i.test(o)) bad.push(`link in ${p}`);
+    if (/\.pdf\b/i.test(o)) bad.push(`nome di PDF in ${p}`);
+    if (/(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])\b[A-Za-z0-9_-]{25,}\b/.test(o)) bad.push(`possibile ID di file in ${p}`);
+  };
+  walk(j, '');
+  return bad;
+}
+
+/** Converte un record interno (o del formato 1) nel record pubblico: solo campi destinati al sito. */
+export function toPublicRecord(r) {
+  const views = {};
+  for (const [c, v] of Object.entries(r.views || {})) {
+    if (!CCY.includes(c)) continue;
+    views[c] = { tattico: v?.tattico ?? null, m1_3: v?.m1_3 ?? null, m6_12: v?.m6_12 ?? null, motivo_sito: String(v?.motivo_sito ?? v?.note ?? '').slice(0, 200) };
+  }
+  const ideas = (r.ideas || []).map(x => Object.fromEntries(IDEA_KEYS.filter(k => x?.[k] !== undefined).map(k => [k, x[k]])));
+  return { bank: r.bank, series: r.series ?? null, title: r.title ?? '', date: r.date, retrieved_at: r.retrieved_at ?? null, views, ideas,
+    forecasts: Array.isArray(r.forecasts) ? r.forecasts : [], central_banks: r.central_banks || {}, sintesi_sito: String(r.sintesi_sito ?? r.summary ?? '').slice(0, 600) };
+}
+const recKey = r => `${r.bank}|${r.title}|${r.date}`;
+/** Unisce l'archivio già acquisito con i report nuovi: chiave ID del PDF se c'è, altrimenti banca|titolo|data; vince la versione più recente. */
+export function mergeReports(prev = [], fresh = []) {
+  const out = new Map();
+  for (const r of [...prev, ...fresh]) {
+    const k = r.drive_file_id ? `id:${r.drive_file_id}` : recKey(r);
+    const alt = [...out.entries()].find(([, x]) => recKey(x) === recKey(r))?.[0];
+    if (alt && alt !== k) out.delete(alt);
+    out.set(k, r);
+  }
+  return [...out.values()].sort((a, b) => a.date.localeCompare(b.date) || a.bank.localeCompare(b.bank));
+}
+/** Esportazione pubblica completa; lancia errore se non supera riservatezza e validazione. */
+export function buildPublicExport(records, generatedAt = new Date().toISOString()) {
+  const reports = records.map(toPublicRecord);
+  const j = { schema: PUBLIC_SCHEMA, tipo: 'pubblico', generated_at: generatedAt, report_count: reports.length, reports };
+  const priv = privacyCheck(j); if (priv.length) throw new Error('riservatezza: ' + priv.slice(0, 5).join('; '));
+  const { records: ok, errors } = validateBankViews(j);
+  if (errors.length || ok.length !== reports.length) throw new Error(`validazione: ${errors.length} record non validi, ${reports.length - ok.length} scartati`);
+  return j;
+}
+
+/** Elenco dei file di una cartella Drive condivisa con link (pagina embeddedfolderview, senza chiavi API). */
+export function parseFolderListing(html) {
+  const files = new Map();
+  for (const m of String(html).matchAll(/id="entry-([A-Za-z0-9_-]{20,})"[\s\S]*?class="flip-entry-title">([^<]+)</g)) files.set(m[1], m[2].trim());
+  for (const m of String(html).matchAll(/\/file\/d\/([A-Za-z0-9_-]{20,})\/[^"]*"[^>]*>[\s\S]{0,600}?flip-entry-title">([^<]+)</g)) if (!files.has(m[1])) files.set(m[1], m[2].trim());
+  return [...files].map(([id, name]) => ({ id, name: name.replace(/&amp;/g, '&') }));
+}
+
+/** Scarica e verifica una singola esportazione; restituisce i record o lancia l'errore che la rende inutilizzabile. */
+async function tryExport(http, url, minCount, requireSchema = false) {
+  const text = await http(url);
+  if (/^\s*</.test(text)) throw new Error('Drive ha restituito una pagina HTML (file non condiviso o link errato)');
+  let j; try { j = JSON.parse(text); } catch { throw new Error('JSON non leggibile'); }
+  if (requireSchema && !j.schema) throw new Error('manca lo schema dell\'esportazione pubblica');
+  if (j.schema && j.schema !== PUBLIC_SCHEMA) throw new Error(`schema sconosciuto ${j.schema}`);
+  if (j.schema) {
+    if (j.tipo !== 'pubblico') throw new Error('non è un\'esportazione pubblica');
+    const priv = privacyCheck(j); if (priv.length) throw new Error('contiene dati interni: ' + priv.slice(0, 3).join('; '));
+  }
+  const { records, errors } = validateBankViews(j);
+  if (!records.length) throw new Error('nessun record valido');
+  if (j.schema && errors.length) throw new Error(`${errors.length} record non validi`);
+  if (minCount && records.length < Math.floor(minCount * 0.8)) throw new Error(`archivio ridotto (${records.length} report contro ${minCount} dell'ultima copia valida): esportazione non cumulativa`);
+  return { j, records, errors };
+}
+
+/**
+ * Sceglie l'esportazione pubblica valida più recente nella cartella condivisa; se le più recenti sono difettose
+ * scende a quelle precedenti; se nulla è utilizzabile resta l'ultima copia valida salvata. Il link al singolo
+ * file (url) resta come ripiego per la transizione dal formato 1.
+ */
 export async function fetchBankViews(cfgBank, http, log = console.log) {
-  if (!cfgBank?.url) return { source: 'View banche (Drive)', status: 'non configurato', message: 'manca il link al file bank_views.json in config/sources.json' };
-  try {
-    const text = await http(cfgBank.url);
-    if (/^\s*</.test(text)) throw new Error('Drive ha restituito una pagina HTML: il file non è condiviso con link o il link è errato');
-    const j = JSON.parse(text);
-    const { records, errors } = validateBankViews(j);
-    if (!records.length) throw new Error('nessun record valido nel file');
-    writeJson(CACHE(), { fetched_at: new Date().toISOString(), updated_at: j.updated_at || null, reports: records });
-    return { source: 'View banche (Drive)', status: 'ok', rows: records.length, last: records.map(r => r.date).sort().at(-1), message: errors.length ? `${errors.length} record scartati` : undefined };
-  } catch (e) { log('ERRORE view banche', e.message); return { source: 'View banche (Drive)', status: 'errore', message: e.message, fallback: 'ultima copia salvata' }; }
+  if (!cfgBank?.folder_id && !cfgBank?.url) return { source: SRC, status: 'non configurato', message: 'manca la cartella pubblica (folder_id) o il link al file in config/sources.json' };
+  const cache = readJson(CACHE(), null);
+  const minCount = cache?.reports?.length || 0;
+  const skipped = [];
+  const save = (records, j, from) => {
+    writeJson(CACHE(), { fetched_at: new Date().toISOString(), updated_at: j.generated_at || j.updated_at || null, source: from, reports: records });
+    return { source: SRC, status: 'ok', rows: records.length, last: records.map(r => r.date).sort().at(-1), file: from.name || 'link singolo',
+      message: [skipped.length && `scartati: ${skipped.join(' · ')}`].filter(Boolean).join(' ') || undefined };
+  };
+  if (cfgBank.folder_id) {
+    try {
+      const html = await http(`https://drive.google.com/embeddedfolderview?id=${cfgBank.folder_id}`);
+      const cands = parseFolderListing(html).filter(f => PUBLIC_NAME.test(f.name)).sort((a, b) => b.name.localeCompare(a.name)).slice(0, 6);
+      if (!cands.length) skipped.push('cartella senza esportazioni bank_views_pubblico_AAAAMMGG-HHMM.json');
+      for (const f of cands) {
+        try { const { records, j } = await tryExport(http, DL(f.id), minCount, true); return save(records, j, { id: f.id, name: f.name }); }
+        catch (e) { skipped.push(`${f.name}: ${e.message}`); log('View banche: scarto', f.name, e.message); }
+      }
+    } catch (e) { skipped.push(`cartella non leggibile: ${e.message}`); log('View banche: cartella non leggibile', e.message); }
+  }
+  // il link singolo serve solo finché la cartella non ha mai fornito un'esportazione: dopo non deve sostituire una copia più recente
+  if (cfgBank.url && !cache?.source?.id) {
+    try { const { records, j } = await tryExport(http, cfgBank.url, minCount); return save(records, j, { id: null, name: 'link singolo (formato 1)' }); }
+    catch (e) { skipped.push(`link singolo: ${e.message}`); }
+  }
+  const msg = skipped.join(' · ');
+  log('ERRORE view banche', msg);
+  return { source: SRC, status: 'errore', message: msg, fallback: cache ? `in uso l'ultima copia valida (${cache.source?.name || 'link singolo'}, ${cache.reports.length} report)` : 'nessuna copia valida disponibile' };
 }
 export const loadBankViews = () => readJson(CACHE(), { reports: [] }).reports || [];
+export const loadBankViewsMeta = () => { const c = readJson(CACHE(), null); return c ? { file: c.source?.name || null, fetched_at: c.fetched_at, updated_at: c.updated_at } : null; };
 
-/** Tiene solo i record con struttura corretta; normalizza coppie e direzioni. */
+/** Tiene solo i record con struttura corretta; accetta il formato pubblico 2 (motivo_sito, sintesi_sito) e il formato 1. */
 export function validateBankViews(j) {
   const records = [], errors = [];
   for (const [i, r] of (Array.isArray(j?.reports) ? j.reports : []).entries()) {
@@ -38,13 +146,13 @@ export function validateBankViews(j) {
     for (const [c, v] of Object.entries(r?.views || {})) {
       if (!CCY.includes(c)) continue;
       const o = {}; for (const h of HORIZONS) { const x = v?.[h] == null ? null : Number(v[h]); if (!vOk(x)) e.push(`view ${c} ${h} fuori scala`); o[h] = x; }
-      o.note = String(v?.note || '').slice(0, 200); views[c] = o;
+      o.note = String(v?.motivo_sito ?? v?.note ?? '').slice(0, 200); views[c] = o;
     }
     const ideas = (Array.isArray(r?.ideas) ? r.ideas : []).map(x => ({ ...x, pair: String(x?.pair || '').toUpperCase().replace(/[^A-Z]/g, ''), direction: String(x?.direction || '').toLowerCase() }))
       .filter(x => x.pair.length === 6 && CCY.includes(x.pair.slice(0, 3)) && CCY.includes(x.pair.slice(3)) && ['long', 'short'].includes(x.direction));
     if (e.length) { errors.push({ i, bank: r?.bank, errors: e }); continue; }
     records.push({ bank: String(r.bank), series: r.series || null, title: String(r.title || r.series || ''), date: r.date, retrieved_at: r.retrieved_at || null, views, ideas,
-      forecasts: Array.isArray(r.forecasts) ? r.forecasts : [], central_banks: r.central_banks || {}, summary: String(r.summary || '').slice(0, 600) });
+      forecasts: Array.isArray(r.forecasts) ? r.forecasts : [], central_banks: r.central_banks || {}, summary: String(r.sintesi_sito ?? r.summary ?? '').slice(0, 600) });
   }
   const seen = new Set(); return { records: records.filter(r => { const k = `${r.bank}|${r.title}|${r.date}`; if (seen.has(k)) return false; seen.add(k); return true; }), errors };
 }
