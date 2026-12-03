@@ -3,7 +3,7 @@
 // Esiti non sovrapposti: si valuta un segnale ogni h sedute. Le soglie sono fisse (nessuna calibrazione sugli stessi esiti).
 import { pairsOf, rateSignal, rateArrays, buildCalendar, pairPrices, cotAsOf, retailAsOf, macroContext } from './engine.js';
 import { signalInstant, round, mean } from './util.js';
-import { nettoNumber, riskUnit, priceState, volState, regimeKey, scoreFromNetto } from './uor.js';
+import { nettoNumber, riskUnit, priceState, volState, regimeKey, scoreFromNetto, flowsSignal, meanRevSignal } from './uor.js';
 
 export function runBacktest(S, cfg) {
   const dates = buildCalendar(S, cfg); const instants = dates.map(d => signalInstant(d, cfg));
@@ -50,6 +50,21 @@ export function runBacktest(S, cfg) {
     if (!rs.length) continue;
     const n = rs.reduce((a, r) => a + r.n, 0), nd = rs.reduce((a, r) => a + r.n_dir, 0), hits = rs.reduce((a, r) => a + (r.hit_rate ?? 0) * r.n_dir / 100, 0), mv = rs.reduce((a, r) => a + (r.avg_move_pct ?? 0) * r.n_dir, 0);
     agg.push({ method, h, variant, pairs: rs.length, n, n_dir: nd, hit_rate: nd ? round(hits / nd * 100, 1) : null, avg_move_pct: nd ? round(mv / nd, 3) : null, neutral_share: n ? round((n - nd) / n * 100, 1) : null });
+  }
+  // Strategie sul solo prezzo (flussi, ritorno alla media): stesse regole di entrata, uscita e Netto Number del motore tassi
+  if (cfg.uor) for (const [b, q] of pairsOf(cfg)) {
+    const price = pairPrices(S, dates, b, q), regAt = new Map();
+    const rk = i => { if (!regAt.has(i)) regAt.set(i, regimeKey(priceState(price, i, cfg), volState(price, i, cfg)) || 'n.d.'); return regAt.get(i); };
+    for (const h of cfg.horizons) for (let i = startIdx; i + 1 + h < dates.length; i += h) {
+      if (!price[i + 1] || !price[i + 1 + h]) continue;
+      const rb = riskUnit(price, i, h, cfg.uor.riskLookback); if (!rb) continue;
+      for (const [strat, dir] of [['flussi', flowsSignal(price, i, cfg)], ['media', meanRevSignal(price, i, h, cfg)]]) {
+        if (!dir) continue;
+        const nn = nettoNumber(price, i + 1, i + 1 + h, rb, dir), opp = nettoNumber(price, i + 1, i + 1 + h, rb, -dir); if (nn == null || opp == null) continue;
+        const v = { nn, opp, hit: Math.log(price[i + 1 + h] / price[i + 1]) * dir > 0 }, r = rk(i);
+        push(`${strat}|${b + q}|${h}|${r}`, v); push(`${strat}|${b + q}|${h}|*`, v); push(`${strat}|*|${h}|${r}`, v); push(`${strat}|*|${h}|*`, v);
+      }
+    }
   }
   // Il Netto Number premia i percorsi senza escursione contraria, quindi anche una direzione casuale ha media positiva.
   // L'edge è la differenza tra il Netto medio del segnale e quello della direzione opposta sugli stessi periodi: zero = nessuna abilità.

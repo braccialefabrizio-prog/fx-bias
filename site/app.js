@@ -91,6 +91,7 @@ async function viewPair(p, L) {
   </div><div>
    <div class="blk" style="margin-top:0"><h2>Timing AMT</h2>${c.amt ? `<div class="amt"><b>${esc(c.amt_text)}</b><dl class="kv" style="margin-top:8px"><dt>VAH</dt><dd>${esc(c.amt.vah)}</dd><dt>POC</dt><dd>${esc(c.amt.poc)}</dd><dt>VAL</dt><dd>${esc(c.amt.val)}</dd><dt>Sessione</dt><dd>${esc(c.amt.session)}</dd><dt>Fonte</dt><dd>${esc(c.amt.source)}, ${rome(c.amt.updated_at)}</dd></dl></div>` : `<p class="mut">Livelli AMT non disponibili per questa coppia.</p>`}</div>
    <div class="blk"><h2>Prossimi eventi</h2><ul>${c.events.map(ev).join('')}</ul>${c.weaken ? `<p class="small">Indebolirebbe la tesi: ${esc(c.weaken)}.</p>` : ''}</div>
+   ${stratBlock(c, H)}
    ${scenBlock(c, H)}
    <div class="blk"><h2>Cosa invalida il driver</h2>${list(c.invalid, 'Nessun bias direzionale: niente da invalidare.')}</div>
    <div class="blk"><h2>Numeri del segnale</h2><div class="scroll"><table><thead><tr><th>Orizz.</th><th class="n">Diff. bp</th><th class="n">prima</th><th class="n">Δ bp</th><th class="n">dev. std.</th><th class="n">z</th><th class="n">Cambio</th></tr></thead><tbody>${H.map(h => { const x = c.horizons[h]; return `<tr><td>${h}s</td><td class="n">${sg(x.D, 1)}</td><td class="n">${sg(x.D_prev, 1)}</td><td class="n">${sg(x.delta, 1)}</td><td class="n">${x.sd ?? '–'}</td><td class="n">${sg(x.z, 2)}</td><td class="n">${sg(x.fx_move_pct, 2, '%')}</td></tr>`; }).join('')}</tbody></table></div><p class="mut small">Tassi osservati al ${dIt(c.rates_obs_date)} · metodo: ${esc(c.method_label || 'nessuno')}.</p></div>
@@ -303,23 +304,24 @@ function uorBlock(c, H) {
 /* ---------- quadro dei bias: lettura in pochi secondi ---------- */
 const CONV = { alta: 'convinzione alta', media: 'convinzione media', bassa: 'convinzione bassa' };
 function quadro(L, h) {
-  const rows = L.rows.filter(r => r.quality?.[h]?.dir), none = L.rows.filter(r => !r.quality?.[h]?.dir && r.h[h].status !== 'dati_insufficienti');
-  const na = L.rows.filter(r => r.h[h].status === 'dati_insufficienti');
+  const noData = r => r.h[h].status === 'dati_insufficienti' && !r.strategy?.[h]?.candidates?.length;
+  const rows = L.rows.filter(r => r.quality?.[h]?.dir), none = L.rows.filter(r => !r.quality?.[h]?.dir && !noData(r)), na = L.rows.filter(r => !r.quality?.[h]?.dir && noData(r));
   rows.sort((a, b) => b.quality[h].points - a.quality[h].points || Math.abs(b.h[h].z) - Math.abs(a.h[h].z));
   const card = r => {
     const q = r.quality[h], up = q.dir > 0, lv = r.levels, ev = (r.scenarios || [])[0];
     const [ok, ko] = lv ? (up ? [lv.up, lv.down] : [lv.down, lv.up]) : [];
     return `<a class="qc ${up ? 'up' : 'dn'}" href="#${r.pair}">
      <div class="qh"><span class="pr">${fmtPair(r.pair)}</span><span class="dir">${up ? '▲ Long' : '▼ Short'}</span><span class="conv ${q.level}" title="${q.points > 0 ? '+' : ''}${q.points} punti"><i></i><i></i><i></i>&nbsp;${CONV[q.level]}</span></div>
+     <div class="lv">Strategia con più edge nel regime attuale: <b>${esc(q.strategy)}</b> · score ${q.score}${q.regime ? ` · regime ${esc(q.regime)}` : ''}</div>
      <div class="fx">${q.factors.map(f => `<span class="${f.v > 0 ? 'p' : 'm'}">${f.v > 0 ? '+' : '−'} ${esc(f.t)}</span>`).join('') || '<span>nessun fattore oltre ai tassi</span>'}</div>
      ${lv ? `<div class="lv">Conferma ${up ? 'sopra' : 'sotto'} <b>${ok}</b> · in dubbio ${up ? 'sotto' : 'sopra'} <b>${ko}</b> <span class="small">(fixing ${dIt(lv.ref_date)}: ${lv.ref})</span></div>` : ''}
      ${ev ? `<div class="ev"><b>${esc(ev.ccy)} ${esc(ev.title)}</b>, ${rome(ev.time_utc)}${ev.consensus ? ` · cons. ${esc(ev.consensus)}` : ''}<br>sopra il consenso <b>${esc(ev.above)}</b> la tesi, sotto <b>${esc(ev.below)}</b></div>` : ''}
     </a>`;
   };
   return `<h2>Bias di oggi a ${h} sedute</h2>
-  <p class="qlegend">Direzione dal repricing dei tassi. La convinzione somma i fattori a favore (+) e contro (−): flussi, edge storico, altro orizzonte, banche, pricing, driver, regime, eventi. Alta = almeno +2, media = 0 o +1, bassa = negativa.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE: i tassi sono quelli della sera prima.</b>' : ''}</p>
+  <p class="qlegend">Per ogni coppia il backtest confronta tre strategie (tassi, flussi, ritorno alla media) nel regime attuale e mostra quella con più edge; senza edge positivo e robusto la coppia non è operativa. La convinzione somma i fattori a favore (+) e contro (−): flussi, edge storico, altro orizzonte, banche, pricing, driver, regime, eventi. Alta = almeno +2, media = 0 o +1, bassa = negativa.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE: i tassi sono quelli della sera prima.</b>' : ''}</p>
   ${rows.length ? `<div class="qd">${rows.map(card).join('')}</div>` : '<p class="qnone">Nessuna coppia con un bias direzionale su questo orizzonte.</p>'}
-  <p class="qnone"><b>Senza bias:</b> ${none.map(r => `<a href="#${r.pair}">${fmtPair(r.pair)}</a>`).join(', ') || 'nessuna'}${na.length ? ` · <b>dati insufficienti:</b> ${na.map(r => fmtPair(r.pair)).join(', ')}` : ''}</p>`;
+  <p class="qnone"><b>Non operative</b> (nessuna strategia con edge nel regime attuale): ${none.map(r => `<a href="#${r.pair}">${fmtPair(r.pair)}</a>`).join(', ') || 'nessuna'}${na.length ? ` · <b>dati insufficienti:</b> ${na.map(r => fmtPair(r.pair)).join(', ')}` : ''}</p>`;
 }
 
 function scenBlock(c, H) {
@@ -328,4 +330,12 @@ function scenBlock(c, H) {
   return `<div class="blk"><h2>Scenari sugli eventi della settimana</h2><div class="scroll"><table><thead><tr><th>Evento</th><th>Quando</th><th>Consenso</th><th>Sopra il consenso</th><th>Sotto il consenso</th></tr></thead><tbody>
    ${sc.map(e => `<tr><td><b>${esc(e.ccy)}</b> ${esc(e.title)}${e.top ? ' <span class="flag">chiave</span>' : ''}</td><td>${rome(e.time_utc)}</td><td>${esc(e.consensus ?? 'n.d.')}${e.previous ? ` <span class="mut small">(prec. ${esc(e.previous)})</span>` : ''}</td><td>${esc(e.above)}</td><td>${esc(e.below)}</td></tr>`).join('')}</tbody></table></div>
    ${c.levels ? `<p class="small mut">Livelli di riferimento dal fixing del ${dIt(c.levels.ref_date)} (${c.levels.ref}): ${c.levels.down} e ${c.levels.up}, cioè un range medio a 5 sedute (${c.levels.range_pct}%) sotto e sopra.</p>` : ''}</div>`;
+}
+
+function stratBlock(c, H) {
+  if (!c.strategy) return '';
+  const row = (h, k) => `<tr><td>${h} sedute</td><td>${esc(k.label)}${c.strategy[h].best === k || (c.strategy[h].best && c.strategy[h].best.strategy === k.strategy) ? ' <span class="flag">scelta</span>' : ''}</td><td>${k.dir > 0 ? '▲ Long' : '▼ Short'}</td><td class="n">${k.score ?? '–'}</td><td class="n">${k.edge ?? '–'}</td><td class="n">${k.n ?? '–'}</td><td>${k.robust ? 'sì' : 'no'}${k.fallback ? ' <span class="mut small">(media coppia)</span>' : ''}</td></tr>`;
+  const rows = H.flatMap(h => (c.strategy[h].candidates || []).map(k => row(h, k)));
+  return `<div class="blk"><h2>Strategy Grid</h2>${rows.length ? `<div class="scroll"><table><thead><tr><th>Orizz.</th><th>Strategia</th><th>Segnale</th><th class="n">Score</th><th class="n">Edge</th><th class="n">Segnali</th><th>Robusta</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="mut">Nessuna strategia dà un segnale oggi.</p>'}
+   <p class="small mut">Robusta = edge positivo anche su tutte le coppie nello stesso regime e almeno 30 segnali storici. Si sceglie la robusta con lo score più alto; sotto 26 la coppia non è operativa.</p></div>`;
 }

@@ -142,3 +142,18 @@ export function cotState(rows, instant, cfg) {
   } else if (Math.abs(z) < u.cotNeutral && chg4 != null && Math.abs(chg4) >= u.cotNewFlow) state = 'neutrale_che_si_muove';
   return { z: round(z, 2), net_pct_oi: round(cur, 1), chg4_pt: round(chg4, 1), state, report_date: av.at(-1).report_date };
 }
+
+/* ---------- strategie alternative al motore tassi (Strategy Grid, cap. 5 e 8) ---------- */
+/** Flussi: segue la direzione del Roney a 20 sedute quando supera trendMin (il denaro va dove sta già andando). */
+export function flowsSignal(price, i, cfg) {
+  const r20 = roney(price, i, 20, cfg.uor.riskLookback);
+  return r20 != null && Math.abs(r20) >= cfg.uor.trendMin ? Math.sign(r20) : 0;
+}
+/** Ritorno alla media: solo orizzonte breve e solo in regime di range; contro il movimento a 5 sedute oltre 1 range medio. */
+export function meanRevSignal(price, i, h, cfg) {
+  if (h !== cfg.horizons[0]) return 0;
+  const ps = priceState(price, i, cfg); if (ps.state !== 'range') return 0;
+  const r5 = roney(price, i, 5, cfg.uor.riskLookback);
+  return r5 != null && Math.abs(r5) >= cfg.uor.mrMin ? -Math.sign(r5) : 0;
+}
+export const STRATEGY_LABEL = { proxy2y: 'Tassi (proxy 2y)', ois: 'Tassi (OIS)', flussi: 'Flussi', media: 'Ritorno alla media' };

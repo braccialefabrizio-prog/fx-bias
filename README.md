@@ -73,6 +73,10 @@ Aggiunti in `src/uor.js` dalla versione `rates-v1.2-uor`. **Non cambiano il segn
 - **Scenari**: per gli eventi ad alto impatto della settimana, cosa fa alla tesi un dato sopra o sotto il consenso.
 - **Giro intraday**: lun-ven alle 16:30 (Roma), dopo il fixing BCE. Aggiorna la dashboard ma non registra i segnali, che restano quelli del giro serale.
 
+## Strategy Grid: la strategia con più edge per coppia
+
+Il backtest misura tre strategie con le stesse regole (entrata al fixing successivo, uscita dopo h sedute, Netto Number contro la direzione opposta): **tassi** (il segnale storico del generatore), **flussi** (segue il Roney a 20 sedute oltre 1) e **ritorno alla media** (solo 5 sedute e solo in regime di range, contro un movimento a 5 sedute oltre 1 range medio). Ogni sera, per coppia e orizzonte, il Quadro mostra la strategia con lo score più alto nel regime attuale tra quelle **robuste**: edge positivo anche su tutte le coppie nello stesso regime e almeno `minSignalsOperativo` segnali. Sotto `minScoreOperativo` la coppia è "non operativa". La griglia è calcolata su tutto lo storico disponibile: è il passato usato per decidere oggi, non una stima fuori campione dell'edge futuro.
+
 ## Dove cambiare finestre e soglie
 
 `config/model.json`:

@@ -11,6 +11,7 @@ import { addDays } from './util.js';
 import { loadReports } from './reports.js';
 import { ratesPremium, mppNotes } from './mpp.js';
 import { priceLevels, eventScenarios, conviction, levelNotes } from './quadro.js';
+import { flowsSignal, meanRevSignal, STRATEGY_LABEL } from './uor.js';
 
 const args = new Set(process.argv.slice(2));
 const cfg = readJson(path.join(ROOT, 'config', 'model.json'));
@@ -91,6 +92,24 @@ export async function main() {
     }
   }
 
+  // Strategy Grid: per ogni coppia e orizzonte, la strategia con più edge storico nel regime attuale (tassi, flussi, ritorno alla media)
+  const minOp = cfg.uor?.minScoreOperativo ?? 26, dOf = st => st === 'rialzista' ? 1 : st === 'ribassista' ? -1 : 0;
+  const cellFor = (strat, pair, h, regime) => { const a = G.get(`${strat}|${pair}|${h}|${regime}`), b = G.get(`${strat}|${pair}|${h}|*`); const mn = cfg.uor?.minSignalsOperativo ?? 30; return a?.score != null && a.n >= mn ? a : b?.score != null ? { ...b, fallback: true } : null; };
+  for (const c of R.cards) {
+    c.strategy = {};
+    const px = c.chart?.price || [], i = px.length - 1;
+    for (const h of cfg.horizons) {
+      const cands = [];
+      if (c.method && dOf(c.horizons[h].status)) cands.push({ strategy: c.method, dir: dOf(c.horizons[h].status) });
+      if (cfg.uor && i > 40) { const f = flowsSignal(px, i, cfg), m = meanRevSignal(px, i, h, cfg); if (f) cands.push({ strategy: 'flussi', dir: f }); if (m) cands.push({ strategy: 'media', dir: m }); }
+      for (const k of cands) { const g = c.uor ? cellFor(k.strategy, c.pair, h, c.uor.regime) : null; Object.assign(k, { label: STRATEGY_LABEL[k.strategy], score: g?.score ?? null, edge: g?.edge ?? null, n: g?.n ?? null, hit_rate: g?.hit_rate ?? null, regime: g ? (g.regime === '*' ? 'tutti i regimi' : g.regime) : null, fallback: !!g?.fallback }); }
+      // filtro di robustezza: la strategia deve avere edge positivo anche su tutte le coppie nello stesso regime (no scelta fortunata sulla singola coppia)
+      for (const k of cands) { const gl = G.get(`${k.strategy}|*|${h}|${c.uor?.regime}`) || G.get(`${k.strategy}|*|${h}|*`); k.global_edge = gl?.edge ?? null; k.robust = gl?.edge != null && gl.edge > 0 && (k.n ?? 0) >= (cfg.uor?.minSignalsOperativo ?? 30); }
+      const ranked = cands.filter(k => k.score != null && k.robust).sort((a, b) => b.score - a.score);
+      const best = ranked[0] || null;
+      c.strategy[h] = { best, operativo: !!best && best.score >= minOp, candidates: cands, regime: c.uor?.regime || null };
+    }
+  }
   // quadro di lettura rapida: scenari sugli eventi, livelli di prezzo, convinzione per orizzonte
   const intraday = !!process.env.FXB_INTRADAY;
   for (const c of R.cards) {
@@ -120,7 +139,7 @@ export async function main() {
   fs.mkdirSync(path.join(OUT, 'pairs'), { recursive: true });
   const rows = R.cards.map(c => ({ pair: c.pair, base: c.base, quote: c.quote, method: c.method, method_label: c.method_label, driver: c.driver, updated: c.rates_obs_date, divergent: c.divergent,
     h: Object.fromEntries(cfg.horizons.map(h => [h, { status: c.horizons[h].status, D: c.horizons[h].D, delta: c.horizons[h].delta, z: c.horizons[h].z }])),
-    quality: c.quality, levels: c.levels, scenarios: c.scenarios.filter(e => e.top).slice(0, 3),
+    quality: c.quality, strategy: c.strategy, levels: c.levels, scenarios: c.scenarios.filter(e => e.top).slice(0, 3),
     score: c.score, mpp: c.mpp?.pair_score ?? null, regime_uor: c.uor?.regime || null, flows: c.uor ? Object.fromEntries(cfg.horizons.map(h => [h, c.uor.flows[h]])) : null, driver_broken: !!c.uor?.driver?.broken,
     next_event: c.events.filter(e => !e.none).sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0] || null,
     banks: (c.banks || []).filter(x => x.idea && x.idea.status !== 'chiusa' && !x.stale).map(x => ({ bank: x.bank, dir: x.idea.pair_dir, status: x.idea.status, date: x.date })),
