@@ -8,23 +8,32 @@ const TOP = /rate|interest|cash rate|policy|fomc|monetary|bank rate|nonfarm|non-
 
 /** Livelli di prezzo dal fixing più recente: conferma e invalidazione a un range medio a 5 sedute dal prezzo. */
 export function priceLevels(card) {
-  const p = card.chart?.price?.filter(v => v != null).at(-1), ru = card.uor?.flows?.[5]?.risk_unit_pct;
+  const last = card.chart?.price?.findLastIndex(v => Number.isFinite(v) && v > 0) ?? -1;
+  const p = card.chart?.price?.[last], ru = card.uor?.flows?.[5]?.risk_unit_pct;
   if (!p || !ru) return null;
   const dec = card.quote === 'JPY' ? 3 : 5, f = x => +x.toFixed(dec);
-  return { ref: f(p), ref_date: card.chart.dates.at(-1), up: f(p * Math.exp(ru / 100)), down: f(p * Math.exp(-ru / 100)), range_pct: ru };
+  return { ref: f(p), ref_date: card.chart.dates[last], up: f(p * Math.exp(ru / 100)), down: f(p * Math.exp(-ru / 100)), range_pct: ru };
 }
 
-/** Scenari sugli eventi ad alto impatto delle due valute nei prossimi `days` giorni. */
+/** Scenari condizionali della griglia, per ciascuna direzione operativa. */
 export function eventScenarios(card, events, now, days = 7) {
-  const sd = h => card.strategy?.[h]?.operativo ? card.strategy[h].best.dir : 0;
-  const lim = new Date(Date.parse(now) + days * 864e5).toISOString(), dir = sd(5) || sd(20);
+  const lim = new Date(Date.parse(now) + days * 864e5).toISOString();
   return events.filter(e => (e.ccy === card.base || e.ccy === card.quote) && e.impact === 'high' && e.time_utc > now && e.time_utc <= lim)
     .sort((a, b) => a.time_utc.localeCompare(b.time_utc))
     .map(e => {
-      const pairSign = (e.ccy === card.base ? 1 : -1) * POLARITY(e.title); // effetto sulla coppia di un dato sopra il consenso
-      const above = dir ? (pairSign === dir ? 'rafforza' : 'indebolisce') : (pairSign > 0 ? 'spinge la coppia su' : 'spinge la coppia giù');
-      const below = dir ? (pairSign === dir ? 'indebolisce' : 'rafforza') : (pairSign > 0 ? 'spinge la coppia giù' : 'spinge la coppia su');
-      return { ccy: e.ccy, title: e.title, time_utc: e.time_utc, consensus: e.consensus ?? null, previous: e.previous ?? null, top: TOP.test(e.title), above, below };
+      const top = TOP.test(e.title);
+      const qualitative = /speech|speaks|statement|minutes|conference|testimony|press|discorso|verbali/i.test(e.title);
+      const comparable = !qualitative && (top || /earnings|wages|claims|jobless|payroll/i.test(e.title)) && /[0-9]/.test(String(e.consensus ?? ''));
+      const pairSign = (e.ccy === card.base ? 1 : -1) * POLARITY(e.title);
+      const by_horizon = {};
+      for (const [h, st] of Object.entries(card.strategy || {})) {
+        if (!comparable || !st.operativo || !st.best?.dir) continue;
+        const supports = pairSign === st.best.dir;
+        by_horizon[h] = { above: supports ? 'rafforza' : 'indebolisce', below: supports ? 'indebolisce' : 'rafforza' };
+      }
+      const first = by_horizon[5] || by_horizon[20];
+      return { ccy: e.ccy, title: e.title, time_utc: e.time_utc, consensus: e.consensus ?? null, previous: e.previous ?? null, top, by_horizon,
+        above: first?.above ?? null, below: first?.below ?? null };
     });
 }
 
@@ -40,7 +49,7 @@ export function conviction(card, h, cfg) {
   const mr = best.strategy === 'media'; // il ritorno alla media va per definizione contro i flussi recenti: flussi e trend non contano
   if (!mr && f?.roney != null) { if (f.roney * dir >= (cu.flowsSupport ?? 1)) add(1, 'flussi a favore'); else if (f.netto != null && f.netto * dir <= (cu.flowsContrary ?? -0.5)) add(-1, 'flussi contrari'); }
   const s = best.score; if (s >= 51) add(1, `edge storico ${s}`);
-  const other = card.horizons?.[h === cfg.horizons[0] ? cfg.horizons[1] : cfg.horizons[0]]?.status; if (dirOf(other) === -dir) add(-1, 'orizzonti opposti'); else if (dirOf(other) === dir) add(1, 'orizzonti allineati');
+  const other = card.horizons?.[h === cfg.horizons[0] ? cfg.horizons[1] : cfg.horizons[0]]?.status; if (dirOf(other) === -dir) add(-1, 'tassi contrari sull’altro orizzonte'); else if (dirOf(other) === dir) add(1, 'tassi concordi sull’altro orizzonte');
   const bk = card.bank_bias?.[h === cfg.horizons[0] ? 'tattico' : 'm1_3']; if (bk?.label && dirOf(bk.label)) add(dirOf(bk.label) === dir ? 1 : -1, dirOf(bk.label) === dir ? 'banche d\'accordo' : 'banche contro');
   if (card.mpp?.pair_score != null && Math.abs(card.mpp.pair_score) >= 0.5) add(Math.sign(card.mpp.pair_score) === dir ? 1 : -1, Math.sign(card.mpp.pair_score) === dir ? 'pricing a favore' : 'pricing contro');
   if (card.uor?.driver?.broken) add(-1, 'driver tassi scollegato');
@@ -53,8 +62,8 @@ export function conviction(card, h, cfg) {
 /** Testo invalidazione/conferma in prezzo per la scheda e per l'indicatore. */
 export function levelNotes(card, lv) {
   if (!lv) return [];
-  const sd = h => card.strategy?.[h]?.operativo ? card.strategy[h].best.dir : 0;
-  const dir = sd(5) || sd(20); if (!dir) return [];
-  const [ok, ko] = dir > 0 ? [lv.up, lv.down] : [lv.down, lv.up];
-  return [`Conferma in prezzo: ${dir > 0 ? 'sopra' : 'sotto'} ${ok}; tesi in discussione ${dir > 0 ? 'sotto' : 'sopra'} ${ko} (un range medio a 5 sedute, ${round(lv.range_pct, 2)}%, dal fixing del ${lv.ref_date} a ${lv.ref}).`];
+  return Object.entries(card.strategy || {}).filter(([, st]) => st.operativo).map(([h, st]) => {
+    const up = st.best.dir > 0;
+    return `Riferimenti ricalcolati sul fixing del ${lv.ref_date} per il segnale a ${h} sedute. Conferma ${up ? 'sopra' : 'sotto'} ${up ? lv.up : lv.down}, tesi in dubbio ${up ? 'sotto' : 'sopra'} ${up ? lv.down : lv.up} (range medio a 5 sedute ${round(lv.range_pct, 2)}%). Il briefing conserva i livelli iniziali dell’idea.`;
+  });
 }

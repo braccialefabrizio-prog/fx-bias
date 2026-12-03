@@ -7,7 +7,8 @@ import { fetchBankViews, loadBankViews, loadBankViewsMeta, buildBankLayer, HORIZ
 import { ingestImports } from './imports.js';
 import { computeAll } from './engine.js';
 import { runBacktest } from './backtest.js';
-import { addDays } from './util.js';
+import { addDays, signalInstant } from './util.js';
+import { makeBriefings, recentJournal, saveEdition } from './briefing.js';
 import { loadReports } from './reports.js';
 import { ratesPremium, mppNotes } from './mpp.js';
 import { priceLevels, eventScenarios, conviction, levelNotes } from './quadro.js';
@@ -119,6 +120,14 @@ export async function main() {
     c.invalid = [...(c.invalid || []), ...levelNotes(c, c.levels)];
     c.quality = Object.fromEntries(cfg.horizons.map(h => [h, conviction(c, h, cfg)]));
   }
+  const journalDir = path.join(DATA(), 'briefings');
+  const todayRome = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome' }).format(new Date(now));
+  const scheduledClose = env.GITHUB_EVENT_NAME === 'schedule' && !intraday;
+  const hasFixing = S.series['fx.USD']?.obs.some(o => o.d === R.asOf && o.v > 0 && (!o.avail || o.avail <= now));
+  const finalize = hasFixing && !intraday && now >= R.signalInstant && (scheduledClose || now >= signalInstant(todayRome, cfg));
+  const options = { day: R.asOf, now, model: cfg.version, horizons: cfg.horizons, finalize, macro: R.macro };
+  let briefing = makeBriefings(R.cards, recentJournal(journalDir), options);
+  if (briefing.edition && !saveEdition(journalDir, briefing.edition)) briefing = makeBriefings(R.cards, recentJournal(journalDir), options);
   // stato delle serie: obsolete, mancanti, proxy
   for (const c of cfg.currencies) for (const id of ['fx.' + c, 'y2.' + c, 'ois.' + c]) {
     if (id === 'fx.EUR') continue;
@@ -139,6 +148,10 @@ export async function main() {
   fs.mkdirSync(path.join(OUT, 'pairs'), { recursive: true });
   const rows = R.cards.map(c => ({ pair: c.pair, base: c.base, quote: c.quote, method: c.method, method_label: c.method_label, driver: c.driver, updated: c.rates_obs_date, divergent: c.divergent,
     h: Object.fromEntries(cfg.horizons.map(h => [h, { status: c.horizons[h].status, D: c.horizons[h].D, delta: c.horizons[h].delta, z: c.horizons[h].z }])),
+    briefings: Object.fromEntries(Object.entries(c.briefings).filter(([, b]) => b.record).map(([h, b]) => [h, {
+      active: b.active, state: b.record.state, reason: b.record.reason, action: b.action, due: b.record.window.due, remaining: b.remaining,
+      change: b.record.change, opened_at: b.record.opened_at, levels: b.record.levels, fallback: b.record.fallback
+    }])),
     quality: c.quality, strategy: c.strategy, levels: c.levels, scenarios: c.scenarios.filter(e => e.top).slice(0, 3),
     score: c.score, mpp: c.mpp?.pair_score ?? null, regime_uor: c.uor?.regime || null, flows: c.uor ? Object.fromEntries(cfg.horizons.map(h => [h, c.uor.flows[h]])) : null, driver_broken: !!c.uor?.driver?.broken,
     next_event: c.events.filter(e => !e.none).sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0] || null,
@@ -158,7 +171,7 @@ export async function main() {
     writeJson(path.join(OUT, 'changes.json'), ch);
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
-  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
+  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });

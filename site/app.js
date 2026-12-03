@@ -1,43 +1,80 @@
 // Dashboard statica: legge i JSON prodotti dal job e non calcola nulla di nuovo, così ogni numero resta riconducibile agli input.
+import { esc, rome, dIt, fmtPair } from './format.js';
+import { briefingPage, pairBriefings, scenarioText } from './briefing.js';
 import { SPECS, detectType, validate, templateCsv } from './importspec.js';
 
 const $ = s => document.querySelector(s);
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sg = (v, d = 1, u = '') => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + u;
-const rome = iso => iso ? new Date(iso).toLocaleString('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
-const dIt = d => d ? new Date(d + 'T12:00:00Z').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '–';
 const LAB = { rialzista: 'Rialzista', ribassista: 'Ribassista', neutrale: 'Neutrale', dati_insufficienti: 'Dati insufficienti' };
 const CLS = { rialzista: 'up', ribassista: 'dn', neutrale: '', dati_insufficienti: 'na' };
 const chip = st => `<span class="chip ${CLS[st] || ''}">${LAB[st] || esc(st)}</span>`;
-const fmtPair = p => p.slice(0, 3) + '/' + p.slice(3);
 const CCY = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD'];
-const cache = {};
-async function get(path) { if (cache[path]) return cache[path]; const r = await fetch(path, { cache: 'no-cache' }); if (!r.ok) throw new Error(path + ': ' + r.status); return cache[path] = await r.json(); }
+let cache = {};
+async function get(path) {
+  const edition = cache;
+  if (edition[path]) return edition[path];
+  const r = await fetch(path, { cache: 'no-cache' });
+  if (!r.ok) throw new Error(path + ' ' + r.status);
+  return edition[path] = await r.json();
+}
 const state = { ccy: '', h: '5', dir: '', div: false };
 try { Object.assign(state, JSON.parse(localStorage.getItem('fxb-filters') || '{}')); } catch {}
 
 new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while (p = p.previousElementSibling) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document, { childList: true, subtree: true });
 
-async function route() {
-  const h = location.hash.slice(1) || 'classifica';
-  document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + h || (h.length === 6 && /^[A-Z]{6}$/.test(h) && a.getAttribute('href') === '#classifica')));
-  document.querySelectorAll('#nav a[aria-current]').forEach(a => a.setAttribute('aria-current', 'page'));
+let renderVersion = 0;
+async function route(keepPosition = false) {
+  const version = ++renderVersion;
+  const hash = location.hash.slice(1) || 'classifica';
+  const pairRoute = /^([A-Z]{6})(?:\/(\d+))?$/.exec(hash);
+  const h = pairRoute ? pairRoute[1] : hash;
+  const nav = pairRoute ? (pairRoute[2] ? 'briefing' : 'classifica') : h;
+  document.querySelectorAll('#nav a').forEach(a => {
+    if (a.getAttribute('href') === '#' + nav) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
   const m = $('#main');
   try {
     const L = await get('data/latest.json');
+    let html;
+    if (pairRoute) html = await viewPair(h, L, pairRoute[2]);
+    else if (h === 'briefing') html = briefingPage(L);
+    else if (h === 'fonti') html = await viewSources();
+    else if (h === 'banche') html = await viewBanks();
+    else if (h === 'validazione') html = await viewBacktest(L);
+    else if (h === 'import') html = viewImport();
+    else html = viewRanking(L);
+    if (version !== renderVersion) return;
     $('#stamp').innerHTML = `Dati al <b>${dIt(L.as_of)}</b> · segnale ${rome(L.signal_instant)}<br><span style="opacity:.9">modello ${esc(L.model.version)} · aggiornato ${rome(L.generated_at)}</span>`;
     $('#demo').hidden = !L.demo;
-    if (/^[A-Z]{6}$/.test(h)) m.innerHTML = await viewPair(h, L);
-    else if (h === 'fonti') m.innerHTML = await viewSources();
-    else if (h === 'banche') m.innerHTML = await viewBanks();
-    else if (h === 'validazione') m.innerHTML = await viewBacktest(L);
-    else if (h === 'import') m.innerHTML = viewImport();
-    else m.innerHTML = viewRanking(L);
+    m.innerHTML = html;
     after(h, L);
-  } catch (e) { m.innerHTML = `<section class="band"><p class="empty">Dati non ancora disponibili (${esc(e.message)}). Il job GitHub li crea al primo run.</p></section>`; }
-  if (!/^[A-Z]{6}$/.test(h)) scrollTo(0, 0);
+    if (!keepPosition) scrollTo(0, 0);
+  } catch (e) {
+    if (version === renderVersion) m.innerHTML = `<section class="band"><p class="empty">Dati non ancora disponibili (${esc(e.message)}).</p></section>`;
+  }
 }
-addEventListener('hashchange', route); route();
+let checkingEdition = false;
+async function refreshEdition() {
+  if (document.hidden || checkingEdition || location.hash === '#import') return;
+  checkingEdition = true;
+  try {
+    const old = cache['data/latest.json'];
+    if (!old) return;
+    const response = await fetch('data/latest.json', { cache: 'no-cache' });
+    if (!response.ok) return;
+    const latest = await response.json();
+    if (latest.generated_at > old.generated_at && location.hash !== '#import') {
+      cache = { 'data/latest.json': latest };
+      await route(true);
+    }
+  } catch { /* L'edizione visibile resta leggibile durante un'interruzione. */ }
+  finally { checkingEdition = false; }
+}
+addEventListener('hashchange', () => route());
+document.addEventListener('visibilitychange', refreshEdition);
+setInterval(refreshEdition, 5 * 60 * 1000);
+route();
 
 /* ---------- classifica ---------- */
 function viewRanking(L) {
@@ -68,29 +105,30 @@ function viewRanking(L) {
 }
 
 /* ---------- scheda coppia ---------- */
-async function viewPair(p, L) {
+async function viewPair(p, L, focusH) {
   const c = await get(`data/pairs/${p}.json`), H = L.model.horizons;
   const list = (a, empty) => a?.length ? `<ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : `<p class="mut">${empty}</p>`;
   const h0 = c.horizons[H[0]], h1 = c.horizons[H[1]];
   const verdict = c.method ? H.map((h, k) => `${k ? 'b' : 'B'}ias macro ${LAB[c.horizons[h].status].toLowerCase()} a ${h} sedute`).join(', ') + '.' : 'Dati insufficienti: ' + esc(h0.reason || '') + '.';
-  const ev = e => e.none ? `<li><b>${esc(e.ccy)}</b>: nessun evento ad alto o medio impatto in calendario.</li>` : `<li><b>${esc(e.ccy)} · ${esc(e.title)}</b>, ${rome(e.time_utc)}. ${e.consensus ? `Consenso ${esc(e.consensus)}, precedente ${esc(e.previous ?? 'n.d.')}.` : '<span class="st-warn">Consenso non disponibile.</span>'} Rafforza la tesi: ${esc(e.strengthen)}.</li>`;
+  const ev = e => e.none ? `<li><b>${esc(e.ccy)}</b>: nessun evento ad alto o medio impatto in calendario.</li>` : `<li><b>${esc(e.ccy)} · ${esc(e.title)}</b>, ${rome(e.time_utc)}. ${e.consensus ? `Consenso ${esc(e.consensus)}, precedente ${esc(e.previous ?? 'n.d.')}.` : '<span class="st-warn">Consenso non disponibile.</span>'} ${c.briefings ? '' : `Rafforza la tesi: ${esc(e.strengthen)}.`}</li>`;
   const cot = Object.values(c.cot || {});
   return `<section class="band">
   <p class="small"><a href="#classifica">← Classifica</a></p>
   <div class="ph"><h1>${fmtPair(p)}</h1>${H.map(h => `<span>${h}s ${chip(c.horizons[h].status)}</span>`).join('')}${c.divergent ? '<span class="flag">Orizzonti divergenti: leggi entrambe le motivazioni</span>' : ''}${c.method_label ? `<span class="chip ${c.method === 'proxy2y' ? 'px' : ''}">${esc(c.method_label)}</span>` : ''}</div>
   ${c.quality ? `<p class="small">${H.map(h => { const q = c.quality[h]; return q?.dir ? `<span class="conv ${q.level}"><i></i><i></i><i></i>&nbsp;${h} sedute: ${CONV[q.level]}</span> ` : ''; }).join('')}</p>` : ''}
-  <p class="verdict">${verdict}${c.amt_text ? ' ' + esc(c.amt_text.replace(/^Bias macro [^,]+, /, 'Timing: ')) : ''}</p>
+  ${pairBriefings(c, L, focusH)}
+  <p class="verdict"><span class="small mut">Lettura del motore tassi</span><br>${verdict}${c.amt_text ? ' ' + esc(c.amt_text.replace(/^Bias macro [^,]+, /, 'Timing: ')) : ''}</p>
   <div class="g2"><div>
    <div class="blk" style="margin-top:0;border:0;padding:0"><h2>Perché ${esc(c.base)} è favorito o sfavorito rispetto a ${esc(c.quote)}</h2>${list(c.why, 'Dati insufficienti per il differenziale.')}</div>
    ${bankLayerBlock(c)}
    ${bankBlock(c)}
    <div class="blk"><h2>Cosa è cambiato e cosa è già avvenuto</h2>${list(c.changed, 'Primo report per questa coppia o nessun movimento rilevante.')}</div>
    <div class="blk"><h2>Cambio e differenziale</h2><p class="mut small">Sopra il cambio ${fmtPair(p)} (fixing BCE), sotto il differenziale ${esc(c.base)}−${esc(c.quote)} in punti base. Stesse date.</p><div class="fig" id="fig"><div class="tip" id="tip"></div></div></div>
-   <div class="g2" style="gap:16px;margin-top:4px"><div class="blk"><h2>Sostiene la tesi</h2><div class="pros">${list(c.supports, 'Nessun elemento di contesto a favore.')}</div></div><div class="blk"><h2>La mette in dubbio</h2><div class="cons">${list(c.doubts, 'Nessun elemento di contesto contrario.')}</div></div></div>
+   <div class="g2" style="gap:16px;margin-top:4px"><div class="blk"><h2>Sostegno al bias dei tassi</h2><div class="pros">${list(c.supports, 'Nessun elemento di contesto a favore.')}</div></div><div class="blk"><h2>Dubbi sul bias dei tassi</h2><div class="cons">${list(c.doubts, 'Nessun elemento di contesto contrario.')}</div></div></div>
    ${c.context?.length ? `<div class="blk"><h2>Contesto</h2>${list(c.context)}</div>` : ''}
   </div><div>
    <div class="blk" style="margin-top:0"><h2>Timing AMT</h2>${c.amt ? `<div class="amt"><b>${esc(c.amt_text)}</b><dl class="kv" style="margin-top:8px"><dt>VAH</dt><dd>${esc(c.amt.vah)}</dd><dt>POC</dt><dd>${esc(c.amt.poc)}</dd><dt>VAL</dt><dd>${esc(c.amt.val)}</dd><dt>Sessione</dt><dd>${esc(c.amt.session)}</dd><dt>Fonte</dt><dd>${esc(c.amt.source)}, ${rome(c.amt.updated_at)}</dd></dl></div>` : `<p class="mut">Livelli AMT non disponibili per questa coppia.</p>`}</div>
-   <div class="blk"><h2>Prossimi eventi</h2><ul>${c.events.map(ev).join('')}</ul>${c.weaken ? `<p class="small">Indebolirebbe la tesi: ${esc(c.weaken)}.</p>` : ''}</div>
+   <div class="blk"><h2>Prossimi eventi</h2><ul>${c.events.map(ev).join('')}</ul>${c.weaken ? `<p class="small">Riesame del segnale tassi: ${esc(c.weaken)}.</p>` : ''}</div>
    ${stratBlock(c, H)}
    ${scenBlock(c, H)}
    <div class="blk"><h2>Cosa invalida il driver</h2>${list(c.invalid, 'Nessun bias direzionale: niente da invalidare.')}</div>
@@ -308,14 +346,15 @@ function quadro(L, h) {
   const rows = L.rows.filter(r => r.quality?.[h]?.dir), none = L.rows.filter(r => !r.quality?.[h]?.dir && !noData(r)), na = L.rows.filter(r => !r.quality?.[h]?.dir && noData(r));
   rows.sort((a, b) => b.quality[h].points - a.quality[h].points || Math.abs(b.h[h].z) - Math.abs(a.h[h].z));
   const card = r => {
-    const q = r.quality[h], up = q.dir > 0, lv = r.levels, ev = (r.scenarios || [])[0];
+    const q = r.quality[h], up = q.dir > 0, brief = r.briefings?.[h], lv = brief ? brief.levels : r.levels, ev = (r.scenarios || [])[0];
     const [ok, ko] = lv ? (up ? [lv.up, lv.down] : [lv.down, lv.up]) : [];
-    return `<a class="qc ${up ? 'up' : 'dn'}" href="#${r.pair}">
+    return `<a class="qc ${up ? 'up' : 'dn'}" href="#${r.pair}/${h}">
      <div class="qh"><span class="pr">${fmtPair(r.pair)}</span><span class="dir">${up ? '▲ Long' : '▼ Short'}</span><span class="conv ${q.level}" title="${q.points > 0 ? '+' : ''}${q.points} punti"><i></i><i></i><i></i>&nbsp;${CONV[q.level]}</span></div>
      <div class="lv">Strategia con più edge nel regime attuale: <b>${esc(q.strategy)}</b> · score ${q.score}${q.regime ? ` · regime ${esc(q.regime)}` : ''}</div>
      <div class="fx">${q.factors.map(f => `<span class="${f.v > 0 ? 'p' : 'm'}">${f.v > 0 ? '+' : '−'} ${esc(f.t)}</span>`).join('') || '<span>nessun fattore oltre ai tassi</span>'}</div>
      ${lv ? `<div class="lv">Conferma ${up ? 'sopra' : 'sotto'} <b>${ok}</b> · in dubbio ${up ? 'sotto' : 'sopra'} <b>${ko}</b> <span class="small">(fixing ${dIt(lv.ref_date)}: ${lv.ref})</span></div>` : ''}
-     ${ev ? `<div class="ev"><b>${esc(ev.ccy)} ${esc(ev.title)}</b>, ${rome(ev.time_utc)}${ev.consensus ? ` · cons. ${esc(ev.consensus)}` : ''}<br>sopra il consenso <b>${esc(ev.above)}</b> la tesi, sotto <b>${esc(ev.below)}</b></div>` : ''}
+     ${ev ? `<div class="ev"><b>${esc(ev.ccy)} ${esc(ev.title)}</b>, ${rome(ev.time_utc)}<br>${scenarioText(ev, h)}</div>` : ''}
+     ${brief ? `<div class="brief-link">Briefing a ${h} sedute · riesame ${dIt(brief.due)}</div>` : ''}
     </a>`;
   };
   return `<h2>Bias di oggi a ${h} sedute</h2>
@@ -325,16 +364,14 @@ function quadro(L, h) {
 }
 
 function scenBlock(c, H) {
-  const sc = c.scenarios || [];
-  if (!sc.length) return '';
-  return `<div class="blk"><h2>Scenari sugli eventi della settimana</h2><div class="scroll"><table><thead><tr><th>Evento</th><th>Quando</th><th>Consenso</th><th>Sopra il consenso</th><th>Sotto il consenso</th></tr></thead><tbody>
-   ${sc.map(e => `<tr><td><b>${esc(e.ccy)}</b> ${esc(e.title)}${e.top ? ' <span class="flag">chiave</span>' : ''}</td><td>${rome(e.time_utc)}</td><td>${esc(e.consensus ?? 'n.d.')}${e.previous ? ` <span class="mut small">(prec. ${esc(e.previous)})</span>` : ''}</td><td>${esc(e.above)}</td><td>${esc(e.below)}</td></tr>`).join('')}</tbody></table></div>
-   ${c.levels ? `<p class="small mut">Livelli di riferimento dal fixing del ${dIt(c.levels.ref_date)} (${c.levels.ref}): ${c.levels.down} e ${c.levels.up}, cioè un range medio a 5 sedute (${c.levels.range_pct}%) sotto e sopra.</p>` : ''}</div>`;
+  if (!c.scenarios?.length) return '';
+  return `<div class="blk"><h2>Scenari sugli eventi della settimana</h2><div class="scroll"><table><thead><tr><th>Evento</th><th>Quando</th><th>Consenso</th>${H.map(h => `<th>Tesi a ${h} sedute</th>`).join('')}</tr></thead><tbody>
+   ${c.scenarios.map(e => `<tr><td>${esc(e.ccy)} ${esc(e.title)}</td><td>${rome(e.time_utc)}</td><td>${esc(e.consensus ?? 'n.d.')}</td>${H.map(h => `<td>${c.strategy?.[h]?.operativo ? scenarioText(e, h) : 'Nessuna tesi operativa'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
 }
 
 function stratBlock(c, H) {
   if (!c.strategy) return '';
-  const row = (h, k) => `<tr><td>${h} sedute</td><td>${esc(k.label)}${c.strategy[h].best === k || (c.strategy[h].best && c.strategy[h].best.strategy === k.strategy) ? ' <span class="flag">scelta</span>' : ''}</td><td>${k.dir > 0 ? '▲ Long' : '▼ Short'}</td><td class="n">${k.score ?? '–'}</td><td class="n">${k.edge ?? '–'}</td><td class="n">${k.n ?? '–'}</td><td>${k.robust ? 'sì' : 'no'}${k.fallback ? ' <span class="mut small">(media coppia)</span>' : ''}</td></tr>`;
+  const row = (h, k) => `<tr><td>${h} sedute</td><td>${esc(k.label)}${c.strategy[h].operativo && c.strategy[h].best?.strategy === k.strategy ? ' <span class="flag">scelta</span>' : ''}</td><td>${k.dir > 0 ? '▲ Long' : '▼ Short'}</td><td class="n">${k.score ?? '–'}</td><td class="n">${k.edge ?? '–'}</td><td class="n">${k.n ?? '–'}</td><td>${k.robust ? 'sì' : 'no'}${k.fallback ? ' <span class="mut small">(media coppia)</span>' : ''}</td></tr>`;
   const rows = H.flatMap(h => (c.strategy[h].candidates || []).map(k => row(h, k)));
   return `<div class="blk"><h2>Strategy Grid</h2>${rows.length ? `<div class="scroll"><table><thead><tr><th>Orizz.</th><th>Strategia</th><th>Segnale</th><th class="n">Score</th><th class="n">Edge</th><th class="n">Segnali</th><th>Robusta</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="mut">Nessuna strategia dà un segnale oggi.</p>'}
    <p class="small mut">Robusta = edge positivo anche su tutte le coppie nello stesso regime e almeno 30 segnali storici. Si sceglie la robusta con lo score più alto; sotto 26 la coppia non è operativa.</p></div>`;

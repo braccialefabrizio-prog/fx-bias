@@ -319,7 +319,8 @@ export function buildCard(o) {
   // Driver principale e aggiornamento
   const driver = !method ? 'Dati insufficienti' : o.reg?.main ? `${o.reg.main.label} (ρ ${o.reg.main.r})` : `Tassi: ${main.delta != null ? sg(main.delta) + ' bp in ' + h1 + ' sedute' : 'differenziale ' + main.D + ' bp'}`;
   const upd = method ? [o.A[method][b].d[o.last], o.A[method][q].d[o.last]].filter(Boolean).sort()[0] : null;
-  const chart = { dates: o.dates.slice(-260), price: o.price.slice(-260).map(v => v == null ? null : +v.toPrecision(6)), D: o.Dser.slice(-260).map(v => v == null ? null : round(v, 1)) };
+  const chartStart = Math.max(0, o.last - 259), chartEnd = o.last + 1;
+  const chart = { dates: o.dates.slice(chartStart, chartEnd), price: o.price.slice(chartStart, chartEnd).map(v => v == null ? null : +v.toPrecision(6)), D: o.Dser.slice(chartStart, chartEnd).map(v => v == null ? null : round(v, 1)) };
   return { pair, base: b, quote: q, method, method_label: method === 'ois' ? 'OIS 6m forward' : method === 'proxy2y' ? 'Proxy rendimenti governativi a 2 anni' : null,
     horizons: H, divergent: !!(d1 && d2 && d1 !== d2), why, changed, supports, doubts, context, missing, events: evs, weaken, invalid, amt: a, amt_text: amtText,
     driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, retail: rt, chart };

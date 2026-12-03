@@ -96,3 +96,11 @@ td.pair a{font:600 17px Outfit,sans-serif;text-decoration:none}
 .qc .ev{font-size:13px;border-top:1px solid var(--line);padding-top:8px}
 .qlegend{font-size:13px;color:var(--mut);margin:-4px 0 10px}
 .qnone{font-size:14px;color:var(--mut);margin:0 0 18px}.qnone a{color:var(--ink)}
+
+/* Briefing delle idee operative */
+.briefing .head p{max-width:85ch}.brief-group{margin:2rem 0}.brief-group h2,.brief-bar{display:flex;align-items:baseline;gap:.8rem;flex-wrap:wrap}.brief-group h2{padding-bottom:.65rem;border-bottom:2px solid var(--ink)}
+.brief-meta{font:400 .875rem/1.5 Inter,system-ui,sans-serif;color:var(--mut)}.brief-summary{display:grid;grid-template-columns:minmax(12rem,1fr) minmax(0,3fr);gap:1.2rem;padding:1rem 0;border-bottom:1px solid var(--line)}
+.brief-summary h3{margin:0 0 .35rem;font-size:1.25rem}.brief-summary p,.brief-card p{margin:0 0 .45rem}.brief-link{color:var(--ord);font-weight:600;font-size:.9rem}.brief-summary a:hover,.brief-bar a:hover{text-decoration-thickness:2px}.qc .brief-link{margin-top:auto}
+.brief-pair{margin:1rem 0 1.6rem}.brief-bar{justify-content:space-between;margin-bottom:.6rem}.brief-bar h2{font-size:1.4rem}.brief-bar a,.brief-details summary{color:var(--ord);font-weight:600}.brief-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:clamp(1rem,2vw,1.5rem);margin:.65rem 0}.brief-card h3{font-size:1.2rem;margin-bottom:.3rem}.brief-card header{margin-bottom:.65rem}.brief-thesis{font-size:1.08rem;max-width:85ch}.brief-change{color:var(--mut)}
+.brief-plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem;margin:1rem 0;padding:1rem;background:var(--panel);border-radius:8px}.brief-plan h4{margin:0 0 .45rem}.brief-plan ul,.brief-details ol{margin:.5rem 0;padding-left:1.25rem}.brief-plan li,.brief-details li{margin:.3rem 0}.brief-details{border-top:1px solid var(--line);padding:.5rem 0}.brief-details summary{cursor:pointer;padding:.2rem 0}.review-title{margin:1rem 0 .5rem}.brief-empty{margin:1rem 0}
+@media(max-width:640px){.brief-summary{grid-template-columns:1fr;gap:.5rem}.brief-group h2{gap:.4rem}}
