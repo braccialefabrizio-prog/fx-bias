@@ -6,6 +6,7 @@
 // Se l'esportazione nuova è difettosa resta in uso l'ultima copia valida. I PDF non passano mai da qui.
 import path from 'node:path';
 import { DATA, readJson, writeJson } from './store.js';
+import { sanitizeCbPricing } from './mpp.js';
 
 export const HORIZONS = ['tattico', 'm1_3', 'm6_12'];
 export const H_LABEL = { tattico: 'Tattico (giorni–4 settimane)', m1_3: '1–3 mesi', m6_12: '6–12 mesi' };
@@ -47,7 +48,7 @@ export function toPublicRecord(r) {
   }
   const ideas = (r.ideas || []).map(x => Object.fromEntries(IDEA_KEYS.filter(k => x?.[k] !== undefined).map(k => [k, x[k]])));
   return { bank: r.bank, series: r.series ?? null, title: r.title ?? '', date: r.date, retrieved_at: r.retrieved_at ?? null, views, ideas,
-    forecasts: Array.isArray(r.forecasts) ? r.forecasts : [], central_banks: r.central_banks || {}, sintesi_sito: String(r.sintesi_sito ?? r.summary ?? '').slice(0, 600) };
+    forecasts: Array.isArray(r.forecasts) ? r.forecasts : [], central_banks: r.central_banks || {}, cb_pricing: sanitizeCbPricing(r.cb_pricing), sintesi_sito: String(r.sintesi_sito ?? r.summary ?? '').slice(0, 600) };
 }
 const recKey = r => `${r.bank}|${r.title}|${r.date}`;
 /** Unisce l'archivio già acquisito con i report nuovi: chiave ID del PDF se c'è, altrimenti banca|titolo|data; vince la versione più recente. */
@@ -152,7 +153,7 @@ export function validateBankViews(j) {
       .filter(x => x.pair.length === 6 && CCY.includes(x.pair.slice(0, 3)) && CCY.includes(x.pair.slice(3)) && ['long', 'short'].includes(x.direction));
     if (e.length) { errors.push({ i, bank: r?.bank, errors: e }); continue; }
     records.push({ bank: String(r.bank), series: r.series || null, title: String(r.title || r.series || ''), date: r.date, retrieved_at: r.retrieved_at || null, views, ideas,
-      forecasts: Array.isArray(r.forecasts) ? r.forecasts : [], central_banks: r.central_banks || {}, summary: String(r.sintesi_sito ?? r.summary ?? '').slice(0, 600) });
+      forecasts: Array.isArray(r.forecasts) ? r.forecasts : [], central_banks: r.central_banks || {}, cb_pricing: sanitizeCbPricing(r.cb_pricing), summary: String(r.sintesi_sito ?? r.summary ?? '').slice(0, 600) });
   }
   const seen = new Set(); return { records: records.filter(r => { const k = `${r.bank}|${r.title}|${r.date}`; if (seen.has(k)) return false; seen.add(k); return true; }), errors };
 }

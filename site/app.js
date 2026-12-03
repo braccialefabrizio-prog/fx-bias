@@ -53,6 +53,7 @@ function viewRanking(L) {
   <div class="sum"><div><b class="up">${cnt('rialzista')}</b><span>rialziste a ${h} sedute</span></div><div><b class="dn">${cnt('ribassista')}</b><span>ribassiste</span></div><div><b>${cnt('neutrale')}</b><span>neutrali</span></div><div><b>${cnt('dati_insufficienti')}</b><span>dati insufficienti</span></div></div>
   <div id="changes"></div>
   ${tops.length ? `<div class="tops">${tops.map(r => `<a class="topc" href="#${r.pair}"><h3>${fmtPair(r.pair)} ${chip(r.h[h].status)}${r.divergent ? '<span class="flag">orizzonti divergenti</span>' : ''}</h3><p>Differenziale ${sg(r.h[h].delta)} bp in ${h} sedute (z ${sg(r.h[h].z, 2)}), livello ${sg(r.h[h].D, 0)} bp. ${esc(r.driver)}.</p></a>`).join('')}</div>` : ''}
+  ${strengthPanel(L, h)}
   <div class="filters">
    <label>Valuta<select id="f-ccy"><option value="">Tutte</option>${CCY.map(c => `<option${state.ccy === c ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
    <label>Orizzonte<select id="f-h">${H.map(x => `<option value="${x}"${String(x) === h ? ' selected' : ''}>${x} sedute</option>`).join('')}</select></label>
@@ -60,8 +61,8 @@ function viewRanking(L) {
    <label style="display:flex;gap:8px;align-items:center;min-height:44px;color:var(--ink)"><input type="checkbox" id="f-div" style="min-height:0;width:20px;height:20px"${state.div ? ' checked' : ''}> solo orizzonti divergenti</label>
    <span class="mut small" style="margin-left:auto">${rows.length} coppie</span>
   </div>
-  <div class="scroll"><table class="stack"><thead><tr><th>Coppia</th>${H.map(x => `<th>Bias ${x}</th>`).join('')}<th>Banche tattico</th><th>Banche 1–3m</th><th class="n">Diff. bp</th><th class="n">Δ${h} bp</th><th>z ${h}</th><th>Driver principale</th><th>Prossimo evento</th><th>Dati tassi al</th></tr></thead><tbody>
-  ${rows.map(r => `<tr class="rowlink" data-go="${r.pair}"><td class="pair"><a href="#${r.pair}">${fmtPair(r.pair)}</a>${r.method === 'proxy2y' ? ' <span class="chip px" title="Proxy rendimenti governativi a 2 anni">proxy 2y</span>' : ''}${r.divergent ? '<br><span class="flag">divergenti</span>' : ''}</td>${H.map(x => `<td>${chip(r.h[x].status)}</td>`).join('')}<td>${bchip(r.bank?.tattico)}</td><td>${bchip(r.bank?.m1_3)}</td><td class="n">${sg(r.h[h].D, 0)}</td><td class="n ${r.h[h].delta > 0 ? 'up' : r.h[h].delta < 0 ? 'dn' : ''}">${sg(r.h[h].delta)}</td><td>${zb(r.h[h].z)} <span class="small">${sg(r.h[h].z, 2)}</span></td><td>${esc(r.driver)}${(r.bank_ideas || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'}${x.source === 'modello' ? ' · modello' : ''}</span>`).join('')}${(r.banks || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'} ${esc(x.date.split('-').reverse().join('/'))}</span>`).join('')}</td><td>${ev(r.next_event)}</td><td class="n">${dIt(r.updated)}</td></tr>`).join('') || `<tr><td colspan="11" class="mut">Nessuna coppia con questi filtri.</td></tr>`}
+  <div class="scroll"><table class="stack"><thead><tr><th>Coppia</th>${H.map(x => `<th>Bias ${x}</th>`).join('')}<th>Banche tattico</th><th>Banche 1–3m</th><th class="n">Diff. bp</th><th class="n">Δ${h} bp</th><th>z ${h}</th><th class="n" title="Edge storico del segnale tassi su questa coppia nel regime attuale (Netto Number, The Global Macro Edge). 0-25 edge negativo, 26-50 marginale, oltre 50 utilizzabile.">Score ${h}</th><th class="n" title="Variazione del cambio in multipli di rischio (Roney Ratio)">Flussi ${h}</th><th>Driver principale</th><th>Prossimo evento</th><th>Dati tassi al</th></tr></thead><tbody>
+  ${rows.map(r => `<tr class="rowlink" data-go="${r.pair}"><td class="pair"><a href="#${r.pair}">${fmtPair(r.pair)}</a>${r.method === 'proxy2y' ? ' <span class="chip px" title="Proxy rendimenti governativi a 2 anni">proxy 2y</span>' : ''}${r.divergent ? '<br><span class="flag">divergenti</span>' : ''}</td>${H.map(x => `<td>${chip(r.h[x].status)}</td>`).join('')}<td>${bchip(r.bank?.tattico)}</td><td>${bchip(r.bank?.m1_3)}</td><td class="n">${sg(r.h[h].D, 0)}</td><td class="n ${r.h[h].delta > 0 ? 'up' : r.h[h].delta < 0 ? 'dn' : ''}">${sg(r.h[h].delta)}</td><td>${zb(r.h[h].z)} <span class="small">${sg(r.h[h].z, 2)}</span></td><td class="n">${scoreCell(r.score?.[h])}</td><td class="n">${r.flows?.[h]?.roney != null ? sg(r.flows[h].roney, 2) : '–'}${r.driver_broken ? ' <span class="flag" title="Correlazione cambio-differenziale rotta nelle ultime 20 sedute">driver?</span>' : ''}</td><td>${esc(r.driver)}${(r.bank_ideas || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'}${x.source === 'modello' ? ' · modello' : ''}</span>`).join('')}${(r.banks || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'} ${esc(x.date.split('-').reverse().join('/'))}</span>`).join('')}</td><td>${ev(r.next_event)}</td><td class="n">${dIt(r.updated)}</td></tr>`).join('') || `<tr><td colspan="11" class="mut">Nessuna coppia con questi filtri.</td></tr>`}
   </tbody></table></div></section>`;
 }
 
@@ -93,6 +94,7 @@ async function viewPair(p, L) {
    <div class="blk"><h2>COT non-commercial</h2>${cot.filter(Boolean).length ? `<div class="scroll"><table><thead><tr><th></th>${cot.map(x => `<th class="n">${esc(x?.ccy || '')}</th>`).join('')}</tr></thead><tbody>${[['Long', 'long'], ['Short', 'short'], ['Netto', 'net'], ['Netto % OI', 'net_pct_oi'], ['Δ long', 'd_long'], ['Δ short', 'd_short'], ['Percentile', 'percentile']].map(([l, k]) => `<tr><td>${l}</td>${cot.map(x => `<td class="n">${x?.[k] == null ? '–' : typeof x[k] === 'number' ? x[k].toLocaleString('it-IT') : esc(x[k])}</td>`).join('')}</tr>`).join('')}<tr><td>Report</td>${cot.map(x => `<td class="n">${x ? dIt(x.report_date) : '–'}</td>`).join('')}</tr><tr><td>Pubblicato</td>${cot.map(x => `<td class="n small">${x ? rome(x.available_at) : '–'}</td>`).join('')}</tr></tbody></table></div>${cot.filter(x => x?.proxy).map(x => `<p class="small mut">${esc(x.ccy)}: ${esc(x.proxy)}.</p>`).join('')}` : '<p class="mut">COT non disponibile.</p>'}</div>
    <div class="blk"><h2>Retail</h2>${c.retail ? `<dl class="kv"><dt>Long / short</dt><dd>${c.retail.long_pct}% / ${c.retail.short_pct}%</dd><dt>Fonte</dt><dd>${esc(c.retail.source)}</dd><dt>Orario</dt><dd>${rome(c.retail.time_utc)}${c.retail.time_note ? ` <span class="mut small">(${esc(c.retail.time_note)})</span>` : ''}</dd></dl><p class="mut small">Sbilanciamento letto come informazione sul campione del provider; la lettura contrarian si usa solo se migliora i risultati in <a href="#validazione">Validazione</a>.</p>` : '<p class="mut">Retail non disponibile: il bias dei tassi resta valido.</p>'}</div>
    <div class="blk"><h2>Regime</h2>${c.regime ? `<table><thead><tr><th>Driver</th><th class="n">ρ ${c.regime.window}s</th><th class="n">1ª metà</th><th class="n">2ª metà</th><th>Stabile</th></tr></thead><tbody>${c.regime.drivers.map(d => `<tr><td>${esc(d.label)}</td><td class="n">${d.r ?? '–'}</td><td class="n">${d.r_first ?? '–'}</td><td class="n">${d.r_second ?? '–'}</td><td>${d.stable ? '<span class="st-ok">sì</span>' : 'no'}</td></tr>`).join('')}</tbody></table>` : '<p class="mut">Non calcolabile.</p>'}</div>
+   ${uorBlock(c, H)}
    ${c.missing?.length ? `<div class="blk"><h2>Informazioni non disponibili</h2>${list(c.missing)}</div>` : ''}
   </div></div></section>`;
 }
@@ -263,3 +265,34 @@ function after(h, L) {
   if (drop) { drop.addEventListener('dragover', e => e.preventDefault()); drop.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { const dt = new DataTransfer(); dt.items.add(f); $('#imp-file').files = dt.files; $('#imp-file').dispatchEvent(new Event('change')); } }); }
 }
 export { templateCsv };
+
+/* ---------- moduli Unit-of-Risk (The Global Macro Edge) ---------- */
+function scoreCell(x) {
+  if (!x) return '<span class="mut small">–</span>';
+  const cls = x.score >= 51 ? 'up' : x.score <= 25 ? 'dn' : '';
+  return `<span class="chip ${cls}" title="Edge ${x.edge} (Netto Number medio ${x.netto_avg}), ${x.hit_rate}% segnali giusti su ${x.n}, regime ${esc(x.regime)}${x.fallback ? ' (storia insufficiente nel regime attuale: media della coppia)' : ''}">${x.score}${x.fallback ? '*' : ''}</span>`;
+}
+function strengthPanel(L, h) {
+  const U = L.uor; if (!U) return '';
+  const st = U.strength?.[h] || [], r = U.risk || {};
+  const cot = Object.entries(U.cot || {}).filter(([, v]) => v && v.state !== 'normale');
+  const LABC = { affollato_che_gira: 'estremo che gira', affollato_che_estende: 'estremo che si estende', affollato: 'estremo', neutrale_che_si_muove: 'da neutrale si muove' };
+  const hv = Object.entries(U.havens || {}).filter(([, v]) => v?.broken);
+  return `<div class="g2" style="gap:16px;margin:8px 0 16px">
+   <div class="blk" style="margin-top:0"><h2>Forza delle valute a ${h} sedute</h2><p class="mut small">Media dei multipli di rischio (Roney Ratio) delle 7 coppie di ogni valuta: dove entrano ed escono i flussi.</p>
+    <div class="scroll"><table><tbody>${st.map(x => `<tr><td><b>${esc(x.ccy)}</b></td><td class="n ${x.roney > 0 ? 'up' : x.roney < 0 ? 'dn' : ''}">${sg(x.roney, 2)}</td></tr>`).join('')}</tbody></table></div></div>
+   <div class="blk" style="margin-top:0"><h2>Regime di mercato</h2>
+    <dl class="kv"><dt>Rischio globale</dt><dd>${esc(r.state || 'n.d.')}${r.vix != null ? ` · VIX ${r.vix} (${r.vix_pct}° perc.) · S&amp;P ${sg(r.spx20, 1, '%')} in 20 sedute` : ''}</dd>
+    <dt>COT da guardare</dt><dd>${cot.length ? cot.map(([c, v]) => `${esc(c)} ${LABC[v.state]} (z ${sg(v.z, 2)}, ${sg(v.chg4_pt, 1)} pt in 4 sett.)`).join('<br>') : 'nessun estremo'}</dd>
+    <dt>Banche vs pricing</dt><dd>${Object.values(U.mpp || {}).filter(v => v.score != null || v.asimmetria).map(v => `${esc(v.ccy)} ${v.score != null ? (v.score > 0.25 ? 'banche più hawkish' : v.score < -0.25 ? 'banche più dovish' : 'in linea') + ' (' + sg(v.score, 2) + ', ' + v.n + ')' : ''}${v.asimmetria ? ` · prossima mossa prezzata al ${v.prob_mercato_prossima}%` : ''}`).join('<br>') || 'nessun confronto esplicito nei report recenti'}</dd>
+    <dt>Rifugi</dt><dd>${hv.length ? hv.map(([c, v]) => `${esc(c)} non reagisce (${v.up}/${v.days} giorni di stress)`).join('<br>') : 'JPY e CHF reagiscono come rifugi'}</dd></dl>
+    <p class="mut small">Score = edge storico del segnale tassi sulla coppia nel regime attuale, scala del Netto Number. * = regime senza storia sufficiente, si usa la media della coppia.</p></div></div>`;
+}
+function uorBlock(c, H) {
+  const u = c.uor; if (!u) return '';
+  return `<div class="blk"><h2>Unit-of-Risk</h2><div class="scroll"><table><thead><tr><th>Orizz.</th><th class="n">Roney</th><th class="n">Netto Number</th><th class="n">Range medio %</th><th class="n">Score</th></tr></thead><tbody>
+   ${H.map(h => { const f = u.flows[h] || {}; return `<tr><td>${h} sedute</td><td class="n">${sg(f.roney, 2)}</td><td class="n">${sg(f.netto, 2)}</td><td class="n">${f.risk_unit_pct ?? '–'}</td><td class="n">${scoreCell(c.score?.[h])}</td></tr>`; }).join('')}</tbody></table></div>
+   <dl class="kv" style="margin-top:8px"><dt>Regime prezzo</dt><dd>${esc(u.state?.state || 'n.d.')} · volatilità ${esc(u.vol?.state || 'n.d.')}${u.vol?.pct != null ? ` (${u.vol.pct}° perc.)` : ''}</dd>
+   <dt>Driver tassi</dt><dd>${u.driver ? `ρ ${u.driver.short} a 20 sedute, ${u.driver.long} a 100${u.driver.broken ? ' · <b class="dn">scollegato</b>' : ''}` : 'n.d.'}</dd>
+   ${u.breakout ? `<dt>Breakout</dt><dd>${sg(u.breakout.r1, 2)} range medi nell'ultima seduta dopo una fase compressa</dd>` : ''}</dl></div>`;
+}

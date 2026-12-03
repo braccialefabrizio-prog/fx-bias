@@ -9,6 +9,7 @@ import { computeAll } from './engine.js';
 import { runBacktest } from './backtest.js';
 import { addDays } from './util.js';
 import { loadReports } from './reports.js';
+import { ratesPremium, mppNotes } from './mpp.js';
 
 const args = new Set(process.argv.slice(2));
 const cfg = readJson(path.join(ROOT, 'config', 'model.json'));
@@ -70,8 +71,23 @@ export async function main() {
   const BV = loadBankViews();
   const BL = buildBankLayer(BV, R.asOf, R.cards, src.bank_views?.maxAgeDays);
   health.bank_views = { count: BV.length, banks: BL.banks, export: loadBankViewsMeta() };
+  // premio di posizionamento sui tassi: banche contro pricing (The Global Macro Edge, cap. 12 e 18)
+  const MP = ratesPremium(BV, R.asOf, src.bank_views?.mppMaxAgeDays ?? 35);
+  for (const c of R.cards) mppNotes(c, MP, cfg.horizons);
+  if (R.uor) R.uor.mpp = MP;
 
   const t0 = Date.now(); const BT = runBacktest(S, cfg); log('backtest', BT.detail.length, 'righe in', Date.now() - t0, 'ms');
+  // score Unit-of-Risk: Netto Number medio storico della coppia nel regime attuale (griglia del backtest), per orizzonte
+  const G = new Map((BT.grid || []).map(g => [`${g.method}|${g.pair}|${g.h}|${g.regime}`, g]));
+  for (const c of R.cards) {
+    c.score = {};
+    for (const h of cfg.horizons) {
+      if (!c.method || !c.uor) { c.score[h] = null; continue; }
+      const cell = G.get(`${c.method}|${c.pair}|${h}|${c.uor.regime}`), all = G.get(`${c.method}|${c.pair}|${h}|*`);
+      const use = cell?.score != null ? cell : all?.score != null ? all : null;
+      c.score[h] = use ? { score: use.score, edge: use.edge, netto_avg: use.netto_avg, hit_rate: use.hit_rate, n: use.n, regime: use.regime === '*' ? 'tutti i regimi' : use.regime, fallback: use === all } : null;
+    }
+  }
 
   // stato delle serie: obsolete, mancanti, proxy
   for (const c of cfg.currencies) for (const id of ['fx.' + c, 'y2.' + c, 'ois.' + c]) {
@@ -93,6 +109,7 @@ export async function main() {
   fs.mkdirSync(path.join(OUT, 'pairs'), { recursive: true });
   const rows = R.cards.map(c => ({ pair: c.pair, base: c.base, quote: c.quote, method: c.method, method_label: c.method_label, driver: c.driver, updated: c.rates_obs_date, divergent: c.divergent,
     h: Object.fromEntries(cfg.horizons.map(h => [h, { status: c.horizons[h].status, D: c.horizons[h].D, delta: c.horizons[h].delta, z: c.horizons[h].z }])),
+    score: c.score, mpp: c.mpp?.pair_score ?? null, regime_uor: c.uor?.regime || null, flows: c.uor ? Object.fromEntries(cfg.horizons.map(h => [h, c.uor.flows[h]])) : null, driver_broken: !!c.uor?.driver?.broken,
     next_event: c.events.filter(e => !e.none).sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0] || null,
     banks: (c.banks || []).filter(x => x.idea && x.idea.status !== 'chiusa' && !x.stale).map(x => ({ bank: x.bank, dir: x.idea.pair_dir, status: x.idea.status, date: x.date })),
     bank: Object.fromEntries(HORIZONS.map(h => [h, BL.pairs[c.pair].bias[h]])),
@@ -110,7 +127,7 @@ export async function main() {
     writeJson(path.join(OUT, 'changes.json'), ch);
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
-  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), rows, cot: R.cot });
+  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), rows, cot: R.cot, uor: R.uor });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });

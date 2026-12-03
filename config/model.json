@@ -1,6 +1,6 @@
 {
   "_nota": "Parametri del modello. Finestre e soglie sono IPOTESI da verificare nel backtest: cambiarle qui crea una nuova versione del modello (aggiorna 'version').",
-  "version": "rates-v1.1",
+  "version": "rates-v1.2-uor",
   "currencies": ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD"],
   "pairOrder": ["EUR", "GBP", "AUD", "NZD", "USD", "CAD", "CHF", "JPY"],
   "horizons": [5, 20],
@@ -18,5 +18,10 @@
   "retail": { "imbalancePct": 60, "minObsForValidation": 30 },
   "macro": { "surpriseLookbackObs": 24, "recentSessions": 5 },
   "regime": { "window": 60, "minAbsCorr": 0.2, "drivers": { "rates": true, "risk": "SP500", "oil": "DCOILWTICO", "metals": "COPPER" } },
-  "backtest": { "startDate": "2016-01-01", "minSignalsForReport": 10 }
+  "backtest": { "startDate": "2016-01-01", "minSignalsForReport": 10 },
+  "uor": { "_nota": "Moduli Unit-of-Risk (The Global Macro Edge). Non cambiano il segnale sui tassi: flussi, regime, COT, rottura del driver, Netto Number nel backtest. Soglie = ipotesi da verificare.",
+    "riskLookback": 252, "trendMin": 1.0, "rangeMax": 0.5, "volPctWindow": 756, "volLow": 33, "volHigh": 67,
+    "riskOffVixPct": 80, "riskOnVixPct": 40, "riskOffVixJump": 25, "havenLookback": 120, "havenSigma": 1.5,
+    "corrShort": 20, "corrLong": 100, "corrLongMin": 0.3, "corrShortMin": 0.1,
+    "cotExtreme": 1.5, "cotNeutral": 0.5, "cotNewFlow": 5, "flowsContrary": -0.5, "flowsSupport": 1.0, "gridMinSignals": 12 }
 }

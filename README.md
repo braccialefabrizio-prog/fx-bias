@@ -55,6 +55,17 @@ I report entrano come file JSON in `data/reports/` (uno per report): banca, seri
 
 La lettura è un'attività programmata di Claude ogni sabato: apre la pagina pubblica del FX Weekly MUFG (rispettando robots.txt, niente PDF riservati), riformula il contenuto e scrive il file nel repository; il push avvia il job. Nella scheda della coppia: cosa dice la banca, se l'idea è nuova o confermata e da quando, e dove tassi e COT divergono.
 
+## Moduli Unit-of-Risk (da *The Global Macro Edge*, J. Netto)
+
+Aggiunti in `src/uor.js` dalla versione `rates-v1.2-uor`. **Non cambiano il segnale sui tassi**: aggiungono conferme, dubbi e uno score per coppia. Le soglie sono in `config/model.json` → `uor` e vanno verificate nel backtest.
+
+- **Flussi (Roney Ratio, Netto Number):** variazione del cambio a 5 e 20 sedute in multipli del range medio (variazione assoluta media su h sedute nell'ultimo anno; con i soli fixing BCE sostituisce l'ATR del libro). Il Netto Number divide la variazione per la media tra escursione contraria e range medio. Flussi contrari alla tesi finiscono tra i dubbi.
+- **Forza delle valute:** media del Roney delle 7 coppie di ogni valuta, in classifica.
+- **Regime:** per coppia trend / range / misto e volatilità bassa / normale / alta (percentile a 3 anni); globale risk-on / neutrale / risk-off da VIX, S&P 500 e correlazione AUDJPY–S&P; test dei rifugi (JPY e CHF si apprezzano nei giorni di forte calo dell'S&P?).
+- **COT per estremi e inversioni:** z del netto/OI su 3 anni e variazione a 4 settimane: estremo che si estende, estremo che gira, neutrale che si muove.
+- **Driver scollegato:** correlazione cambio–differenziale a 20 sedute contro quella a 100.
+- **Score 1-100 (griglia del backtest):** per ogni segnale direzionale storico si calcola il Netto Number realizzato e quello della direzione opposta sugli stessi periodi. L'edge è la differenza (zero = nessuna abilità; la sola media del Netto è positiva anche per segnali casuali). La media per coppia × orizzonte × regime, sulla scala del libro, è lo score della sera. `*` = regime senza almeno `gridMinSignals` segnali, si usa la media della coppia.
+
 ## Dove cambiare finestre e soglie
 
 `config/model.json`:

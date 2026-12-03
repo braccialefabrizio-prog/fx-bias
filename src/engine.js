@@ -3,6 +3,7 @@
 import { signalInstant, std, mean, corr, percentileRank, round, addDays } from './util.js';
 import { valueAt } from './store.js';
 import { reportsForPair, divergences } from './reports.js';
+import { priceState, volState, currencyStrength, rangeBreakout, riskRegime, safeHavenTest, driverBreak, cotState, regimeKey, nettoNumber, riskUnit, roney } from './uor.js';
 
 export const pairsOf = cfg => { const o = cfg.pairOrder, out = []; for (let i = 0; i < o.length; i++) for (let j = i + 1; j < o.length; j++) out.push([o[i], o[j]]); return out; };
 export const LABEL = { rialzista: 'Rialzista', ribassista: 'Ribassista', neutrale: 'Neutrale', dati_insufficienti: 'Dati insufficienti' };
@@ -150,15 +151,17 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
   // Il regime è descrittivo: serie allineate per data di osservazione (stesso giorno del fixing), solo fino all'ultima seduta.
   const byDate = id => { const m = new Map((S.series[id]?.obs || []).map(o => [o.d, o.v])); return S.series[id] ? dates.map(d => m.get(d) ?? null) : null; };
   const ctxA = byDate;
-  const ctx = { risk: ctxA('ctx.SP500'), oil: ctxA('ctx.DCOILWTICO'), metals: ctxA('ctx.COPPER') };
+  const ctx = { risk: ctxA('ctx.SP500'), oil: ctxA('ctx.DCOILWTICO'), metals: ctxA('ctx.COPPER'), vix: ctxA('ctx.VIXCLS') };
+  const allPrices = pairsOf(cfg).map(([b, q]) => ({ b, q, price: pairPrices(S, dates, b, q) }));
   const T = instants[last] < now ? instants[last] : now;
   const cotNow = Object.fromEntries(cfg.currencies.map(c => [c, cotAsOf(S.cot, c, T, cfg)]));
   const fromMacro = instants[Math.max(0, last - cfg.macro.recentSessions)];
   const macroNow = Object.fromEntries(cfg.currencies.map(c => [c, macroContext(S.macro, c, fromMacro, T, cfg)]));
+  const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T) : null;
   const cards = [], signals = [];
   for (const [b, q] of pairsOf(cfg)) {
     const pair = b + q, method = chooseMethod(A, cfg, b, q, last);
-    const price = pairPrices(S, dates, b, q);
+    const price = allPrices.find(p => p.b === b && p.q === q).price;
     const rA = method ? A[method][b].v : [], rB = method ? A[method][q].v : [];
     const H = {};
     for (const h of cfg.horizons) {
@@ -172,15 +175,54 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
       if (h === cfg.horizons[0]) H._series = s;
     }
     const Dser = H._series?.D || []; delete H._series;
-    let reg = null;
-    if (method) { const pre = method === 'ois' ? 'ois.' : 'y2.', xa = byDate(pre + b) || [], xb = byDate(pre + q) || []; const Draw = dates.map((_, i) => xa[i] != null && xb[i] != null ? (xa[i] - xb[i]) * 100 : null); reg = regimeOf(price, Draw, ctx, last, cfg, b, q); }
-    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, macro: macroNow, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals });
+    let reg = null, Draw = null;
+    if (method) { const pre = method === 'ois' ? 'ois.' : 'y2.', xa = byDate(pre + b) || [], xb = byDate(pre + q) || []; Draw = dates.map((_, i) => xa[i] != null && xb[i] != null ? (xa[i] - xb[i]) * 100 : null); reg = regimeOf(price, Draw, ctx, last, cfg, b, q); }
+    const uor = U ? pairUor(cfg, price, Draw, last) : null;
+    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, macro: macroNow, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
     card.banks = reportsForPair(S.reports || [], pair, dates[last]).map(br => { const d = divergences(br, cfg.horizons, H, cotNow[b], cotNow[q]); return { ...br, diverge: d.out, agree: d.agree }; });
     cards.push(card);
     for (const h of cfg.horizons) signals.push({ generated_at: now, model_version: cfg.version, signal_date: dates[last], method, pair, h, ...H[h],
       inputs: method ? { [b]: { v: A[method][b].v[last], obs: A[method][b].d[last], series: (method === 'ois' ? 'ois.' : 'y2.') + b }, [q]: { v: A[method][q].v[last], obs: A[method][q].d[last], series: (method === 'ois' ? 'ois.' : 'y2.') + q } } : null });
   }
-  return { asOf: dates[last], signalInstant: instants[last], cards, signals, cot: cotNow, macro: macroNow, dates, A, last };
+  return { asOf: dates[last], signalInstant: instants[last], cards, signals, cot: cotNow, macro: macroNow, dates, A, last, uor: U };
+}
+/* ---------- moduli Unit-of-Risk (The Global Macro Edge) ---------- */
+export function cotRows(cot, ccy) { return cotIndex(cot)[ccy] || []; }
+function globalUor(S, cfg, ctx, allPrices, i, T) {
+  const audjpy = allPrices.find(p => p.b === 'AUD' && p.q === 'JPY')?.price;
+  return { risk: riskRegime(ctx, audjpy, i, cfg), havens: safeHavenTest(ctx, allPrices, i, cfg),
+    strength: Object.fromEntries(cfg.horizons.map(h => [h, currencyStrength(allPrices, i, h, cfg)])),
+    cot: Object.fromEntries(cfg.currencies.map(c => [c, cotState(cotRows(S.cot, c), T, cfg)])) };
+}
+export function pairUor(cfg, price, Draw, i) {
+  const ps = priceState(price, i, cfg), vs = volState(price, i, cfg), L = cfg.uor.riskLookback;
+  const flows = Object.fromEntries(cfg.horizons.map(h => { const rb = riskUnit(price, i, h, L); return [h, { roney: round(roney(price, i, h, L), 2), netto: round(nettoNumber(price, i - h, i, rb), 2), risk_unit_pct: round(rb, 2) }]; }));
+  return { state: ps, vol: vs, regime: regimeKey(ps, vs), flows, breakout: rangeBreakout(price, i, cfg), driver: Draw ? driverBreak(price, Draw, i, cfg) : null };
+}
+const CYCLICAL = ['AUD', 'NZD', 'CAD', 'NOK', 'SEK'];
+function uorNotes(o, dir, supports, doubts, context) {
+  const { cfg, b, q } = o, cu = cfg.uor, u = o.uor, U = o.U;
+  if (u) {
+    for (const h of cfg.horizons) { const f = u.flows[h]; if (!dir || f?.netto == null || f.roney == null) continue;
+      if (f.netto * dir <= cu.flowsContrary) doubts.push(`Flussi: a ${h} sedute il cambio va contro la tesi (${sg(f.roney, 2)} multipli di rischio, Netto Number ${sg(f.netto, 2)}). Una tesi che i flussi contraddicono va ridotta, non difesa.`);
+      else if (f.roney * dir >= cu.flowsSupport) supports.push(`Flussi: a ${h} sedute il cambio conferma la tesi (${sg(f.roney, 2)} multipli di rischio, Netto Number ${sg(f.netto, 2)}).`); }
+    if (u.state?.state) context.push(`Regime del prezzo: ${u.state.state} (Roney ${sg(u.state.r5, 2)} a 5 sedute, ${sg(u.state.r20, 2)} a 20); volatilità ${u.vol?.state ?? 'n.d.'}${u.vol?.pct != null ? ` (${u.vol.pct}° percentile su 3 anni)` : ''}.`);
+    if (dir && u.state?.state === 'trend' && Math.sign(u.state.r20) === -dir) doubts.push(`Regime: il cambio è in trend nella direzione opposta alla tesi (Roney 20 sedute ${sg(u.state.r20, 2)}).`);
+    if (u.breakout) context.push(`Breakout di range: l'ultima seduta vale ${sg(u.breakout.r1, 2)} range medi dopo una fase compressa, ${u.breakout.dir > 0 ? 'al rialzo' : 'al ribasso'}. Flusso nuovo da confermare.`);
+    if (u.driver?.broken) doubts.push(`Driver tassi scollegato: correlazione cambio-differenziale ${sg(u.driver.short, 2)} a ${cu.corrShort} sedute contro ${sg(u.driver.long, 2)} a ${cu.corrLong}. Il motore tassi pesa meno finché la relazione non rientra.`);
+  }
+  if (U) {
+    const r = U.risk;
+    if (r?.state) context.push(`Rischio globale: ${r.state} (VIX ${r.vix}, ${r.vix_pct}° percentile su 3 anni; S&P 500 ${sg(r.spx20, 1, '%')} in 20 sedute; correlazione AUDJPY–S&P ${r.corr_audjpy_spx20 ?? '–'}).`);
+    if (dir && r?.state === 'risk-off') { const longCyc = dir > 0 ? CYCLICAL.includes(b) : CYCLICAL.includes(q); if (longCyc) doubts.push('Rischio globale risk-off: la tesi chiede di comprare una valuta ciclica mentre i flussi vanno verso i rifugi.'); }
+    for (const hv of ['JPY', 'CHF']) { const t = U.havens?.[hv]; if (t?.broken && (b === hv || q === hv)) context.push(`${hv} non fa da rifugio: si è apprezzato solo in ${t.up} dei ${t.days} giorni di forte calo dell'S&P 500 recenti. Possibile cambio di ruolo.`); }
+    for (const [c, s] of [[b, 1], [q, -1]]) { const cs = U.cot?.[c]; if (!cs || cs.state === 'normale') continue;
+      const dc = dir * s, zs = Math.sign(cs.z), tag = `COT ${c}: netto ${cs.net_pct_oi}% dell'OI, z ${sg(cs.z, 2)} su 3 anni, ${sg(cs.chg4_pt, 1, ' pt')} in 4 settimane`;
+      if (cs.state === 'affollato_che_gira') (dc && zs === dc ? doubts : dc ? supports : context).push(`${tag}: posizionamento estremo che inizia a girare (${zs > 0 ? 'long' : 'short'} in uscita).`);
+      else if (cs.state === 'affollato_che_estende') (dc && zs !== dc ? doubts : context).push(`${tag}: posizionamento estremo che si estende ancora. Trend con benzina, ma premio sempre più sottile.`);
+      else if (cs.state === 'neutrale_che_si_muove') (dc && Math.sign(cs.chg4_pt) === dc ? supports : dc ? doubts : context).push(`${tag}: da neutrale si muove con decisione. Allarme precoce di un trend nuovo.`);
+      else if (cs.state === 'affollato') context.push(`${tag}: posizionamento estremo.`); }
+  }
 }
 function missingReason(A, cfg, b, q, i) {
   const miss = [b, q].filter(c => A.ois[c].v[i] == null && A.proxy2y[c].v[i] == null);
@@ -262,6 +304,7 @@ export function buildCard(o) {
     if (o.reg.main && o.reg.main.key !== 'rates') doubts.push(`Regime: il driver più stabile ora è ${o.reg.main.label.toLowerCase()} (ρ ${o.reg.main.r}).`);
     if (main.fx_move_pct != null && main.delta != null && Math.abs(main.z ?? 0) >= cfg.thresholds.bullish && Math.sign(main.fx_move_pct) !== Math.sign(main.delta)) doubts.push(`Il cambio si muove in direzione opposta al driver principale (${sg(main.fx_move_pct, 2, '%')} con differenziale ${sg(main.delta)} bp).`);
   }
+  uorNotes(o, dir, supports, doubts, context);
   // Catalizzatori
   const evs = [b, q].map(c => { const e = nextEvent(o.events, c, now); if (!e) return { ccy: c, none: true };
     const isBase = c === b, bull = (dir || 1) > 0;
@@ -279,5 +322,5 @@ export function buildCard(o) {
   const chart = { dates: o.dates.slice(-260), price: o.price.slice(-260).map(v => v == null ? null : +v.toPrecision(6)), D: o.Dser.slice(-260).map(v => v == null ? null : round(v, 1)) };
   return { pair, base: b, quote: q, method, method_label: method === 'ois' ? 'OIS 6m forward' : method === 'proxy2y' ? 'Proxy rendimenti governativi a 2 anni' : null,
     horizons: H, divergent: !!(d1 && d2 && d1 !== d2), why, changed, supports, doubts, context, missing, events: evs, weaken, invalid, amt: a, amt_text: amtText,
-    driver, rates_obs_date: upd, regime: o.reg, cot: { [b]: cb, [q]: cq }, retail: rt, chart };
+    driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, retail: rt, chart };
 }
