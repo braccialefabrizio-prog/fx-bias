@@ -78,3 +78,21 @@ td.pair a{font:600 17px Outfit,sans-serif;text-decoration:none}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;color:var(--mut);white-space:normal}.stack td:empty{display:none}.fig{height:320px}.stamp{text-align:left}}
 @media(prefers-reduced-motion:no-preference){.topc{transition:background .15s}}
 .bank{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:8px}.bank.stale{opacity:.75}
+/* quadro dei bias */
+.qd{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;margin:6px 0 18px}
+.qc{border:1px solid var(--line);border-radius:12px;padding:14px 16px;text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:8px;border-left:6px solid var(--line)}
+.qc:hover{background:var(--panel)}
+.qc.up{border-left-color:var(--up)}.qc.dn{border-left-color:var(--dn)}
+.qc .qh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.qc .pr{font-size:22px;font-weight:700}
+.qc .dir{font-size:15px;font-weight:700}.qc.up .dir{color:var(--up)}.qc.dn .dir{color:var(--dn)}
+.conv{display:inline-flex;gap:3px;align-items:center;font-size:12px;font-weight:600;color:var(--mut)}
+.conv i{width:10px;height:10px;border-radius:2px;background:var(--line)}
+.conv.alta i{background:var(--up)}.conv.media i:nth-child(-n+2){background:var(--or)}.conv.bassa i:first-child{background:var(--dn)}
+.qc .fx{display:flex;flex-wrap:wrap;gap:4px}
+.qc .fx span{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--panel)}
+.qc .fx .p{background:var(--upb);color:var(--up)}.qc .fx .m{background:var(--dnb);color:var(--dn)}
+.qc .lv{font-size:13px;color:var(--mut)}.qc .lv b{color:var(--ink)}
+.qc .ev{font-size:13px;border-top:1px solid var(--line);padding-top:8px}
+.qlegend{font-size:13px;color:var(--mut);margin:-4px 0 10px}
+.qnone{font-size:14px;color:var(--mut);margin:0 0 18px}.qnone a{color:var(--ink)}

@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: '45 22 * * *'
       timezone: Europe/Rome
+    # giro intraday dopo il fixing BCE (16:30 Roma, lun-ven): aggiorna la dashboard senza registrare i segnali
+    - cron: '30 16 * * 1-5'
+      timezone: Europe/Rome
   push:
     branches: [main]
     paths: ['data/imports/**', 'data/reports/**', 'config/**', 'src/**', 'site/*.js', 'site/*.css', 'site/*.html', '.github/workflows/**']
@@ -35,6 +38,7 @@ jobs:
         run: npm run update
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          FXB_INTRADAY: ${{ github.event.schedule == '30 16 * * 1-5' && '1' || '' }}
           MYFXBOOK_EMAIL: ${{ secrets.MYFXBOOK_EMAIL }}
           MYFXBOOK_PASSWORD: ${{ secrets.MYFXBOOK_PASSWORD }}
       - name: Salva i dati nel repository

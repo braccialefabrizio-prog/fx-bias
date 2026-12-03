@@ -66,6 +66,13 @@ Aggiunti in `src/uor.js` dalla versione `rates-v1.2-uor`. **Non cambiano il segn
 - **Driver scollegato:** correlazione cambio–differenziale a 20 sedute contro quella a 100.
 - **Score 1-100 (griglia del backtest):** per ogni segnale direzionale storico si calcola il Netto Number realizzato e quello della direzione opposta sugli stessi periodi. L'edge è la differenza (zero = nessuna abilità; la sola media del Netto è positiva anche per segnali casuali). La media per coppia × orizzonte × regime, sulla scala del libro, è lo score della sera. `*` = regime senza almeno `gridMinSignals` segnali, si usa la media della coppia.
 
+## Quadro dei bias, scenari ed eventi
+
+- **Bias di oggi** (in cima alla Classifica): una scheda per ogni coppia con bias, con direzione, convinzione (alta, media, bassa) e i fattori che la compongono (+ a favore, − contro): flussi, edge storico, altro orizzonte, banche, pricing, driver, regime, evento chiave nella finestra a 5 sedute. Calcolo in `src/quadro.js`.
+- **Livelli in prezzo**: conferma e messa in dubbio a un range medio a 5 sedute dal fixing più recente.
+- **Scenari**: per gli eventi ad alto impatto della settimana, cosa fa alla tesi un dato sopra o sotto il consenso.
+- **Giro intraday**: lun-ven alle 16:30 (Roma), dopo il fixing BCE. Aggiorna la dashboard ma non registra i segnali, che restano quelli del giro serale.
+
 ## Dove cambiare finestre e soglie
 
 `config/model.json`:

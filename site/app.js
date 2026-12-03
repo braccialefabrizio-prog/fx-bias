@@ -51,8 +51,9 @@ function viewRanking(L) {
   return `<section class="band">
   <div class="head"><div><h1>Dove esprimere una tesi</h1><p>Le 28 coppie G10 ordinate per intensità del repricing dei tassi attesi a ${h} sedute (z = variazione del differenziale divisa per la sua deviazione standard a ${L.model.volWindow} sedute; soglie ±${L.model.thresholds.bullish}).</p></div></div>
   <div class="sum"><div><b class="up">${cnt('rialzista')}</b><span>rialziste a ${h} sedute</span></div><div><b class="dn">${cnt('ribassista')}</b><span>ribassiste</span></div><div><b>${cnt('neutrale')}</b><span>neutrali</span></div><div><b>${cnt('dati_insufficienti')}</b><span>dati insufficienti</span></div></div>
+  ${quadro(L, h)}
   <div id="changes"></div>
-  ${tops.length ? `<div class="tops">${tops.map(r => `<a class="topc" href="#${r.pair}"><h3>${fmtPair(r.pair)} ${chip(r.h[h].status)}${r.divergent ? '<span class="flag">orizzonti divergenti</span>' : ''}</h3><p>Differenziale ${sg(r.h[h].delta)} bp in ${h} sedute (z ${sg(r.h[h].z, 2)}), livello ${sg(r.h[h].D, 0)} bp. ${esc(r.driver)}.</p></a>`).join('')}</div>` : ''}
+  <h2 style="margin-top:8px">Contesto e dettaglio</h2>
   ${strengthPanel(L, h)}
   <div class="filters">
    <label>Valuta<select id="f-ccy"><option value="">Tutte</option>${CCY.map(c => `<option${state.ccy === c ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -77,6 +78,7 @@ async function viewPair(p, L) {
   return `<section class="band">
   <p class="small"><a href="#classifica">← Classifica</a></p>
   <div class="ph"><h1>${fmtPair(p)}</h1>${H.map(h => `<span>${h}s ${chip(c.horizons[h].status)}</span>`).join('')}${c.divergent ? '<span class="flag">Orizzonti divergenti: leggi entrambe le motivazioni</span>' : ''}${c.method_label ? `<span class="chip ${c.method === 'proxy2y' ? 'px' : ''}">${esc(c.method_label)}</span>` : ''}</div>
+  ${c.quality ? `<p class="small">${H.map(h => { const q = c.quality[h]; return q?.dir ? `<span class="conv ${q.level}"><i></i><i></i><i></i>&nbsp;${h} sedute: ${CONV[q.level]}</span> ` : ''; }).join('')}</p>` : ''}
   <p class="verdict">${verdict}${c.amt_text ? ' ' + esc(c.amt_text.replace(/^Bias macro [^,]+, /, 'Timing: ')) : ''}</p>
   <div class="g2"><div>
    <div class="blk" style="margin-top:0;border:0;padding:0"><h2>Perché ${esc(c.base)} è favorito o sfavorito rispetto a ${esc(c.quote)}</h2>${list(c.why, 'Dati insufficienti per il differenziale.')}</div>
@@ -89,6 +91,7 @@ async function viewPair(p, L) {
   </div><div>
    <div class="blk" style="margin-top:0"><h2>Timing AMT</h2>${c.amt ? `<div class="amt"><b>${esc(c.amt_text)}</b><dl class="kv" style="margin-top:8px"><dt>VAH</dt><dd>${esc(c.amt.vah)}</dd><dt>POC</dt><dd>${esc(c.amt.poc)}</dd><dt>VAL</dt><dd>${esc(c.amt.val)}</dd><dt>Sessione</dt><dd>${esc(c.amt.session)}</dd><dt>Fonte</dt><dd>${esc(c.amt.source)}, ${rome(c.amt.updated_at)}</dd></dl></div>` : `<p class="mut">Livelli AMT non disponibili per questa coppia.</p>`}</div>
    <div class="blk"><h2>Prossimi eventi</h2><ul>${c.events.map(ev).join('')}</ul>${c.weaken ? `<p class="small">Indebolirebbe la tesi: ${esc(c.weaken)}.</p>` : ''}</div>
+   ${scenBlock(c, H)}
    <div class="blk"><h2>Cosa invalida il driver</h2>${list(c.invalid, 'Nessun bias direzionale: niente da invalidare.')}</div>
    <div class="blk"><h2>Numeri del segnale</h2><div class="scroll"><table><thead><tr><th>Orizz.</th><th class="n">Diff. bp</th><th class="n">prima</th><th class="n">Δ bp</th><th class="n">dev. std.</th><th class="n">z</th><th class="n">Cambio</th></tr></thead><tbody>${H.map(h => { const x = c.horizons[h]; return `<tr><td>${h}s</td><td class="n">${sg(x.D, 1)}</td><td class="n">${sg(x.D_prev, 1)}</td><td class="n">${sg(x.delta, 1)}</td><td class="n">${x.sd ?? '–'}</td><td class="n">${sg(x.z, 2)}</td><td class="n">${sg(x.fx_move_pct, 2, '%')}</td></tr>`; }).join('')}</tbody></table></div><p class="mut small">Tassi osservati al ${dIt(c.rates_obs_date)} · metodo: ${esc(c.method_label || 'nessuno')}.</p></div>
    <div class="blk"><h2>COT non-commercial</h2>${cot.filter(Boolean).length ? `<div class="scroll"><table><thead><tr><th></th>${cot.map(x => `<th class="n">${esc(x?.ccy || '')}</th>`).join('')}</tr></thead><tbody>${[['Long', 'long'], ['Short', 'short'], ['Netto', 'net'], ['Netto % OI', 'net_pct_oi'], ['Δ long', 'd_long'], ['Δ short', 'd_short'], ['Percentile', 'percentile']].map(([l, k]) => `<tr><td>${l}</td>${cot.map(x => `<td class="n">${x?.[k] == null ? '–' : typeof x[k] === 'number' ? x[k].toLocaleString('it-IT') : esc(x[k])}</td>`).join('')}</tr>`).join('')}<tr><td>Report</td>${cot.map(x => `<td class="n">${x ? dIt(x.report_date) : '–'}</td>`).join('')}</tr><tr><td>Pubblicato</td>${cot.map(x => `<td class="n small">${x ? rome(x.available_at) : '–'}</td>`).join('')}</tr></tbody></table></div>${cot.filter(x => x?.proxy).map(x => `<p class="small mut">${esc(x.ccy)}: ${esc(x.proxy)}.</p>`).join('')}` : '<p class="mut">COT non disponibile.</p>'}</div>
@@ -295,4 +298,34 @@ function uorBlock(c, H) {
    <dl class="kv" style="margin-top:8px"><dt>Regime prezzo</dt><dd>${esc(u.state?.state || 'n.d.')} · volatilità ${esc(u.vol?.state || 'n.d.')}${u.vol?.pct != null ? ` (${u.vol.pct}° perc.)` : ''}</dd>
    <dt>Driver tassi</dt><dd>${u.driver ? `ρ ${u.driver.short} a 20 sedute, ${u.driver.long} a 100${u.driver.broken ? ' · <b class="dn">scollegato</b>' : ''}` : 'n.d.'}</dd>
    ${u.breakout ? `<dt>Breakout</dt><dd>${sg(u.breakout.r1, 2)} range medi nell'ultima seduta dopo una fase compressa</dd>` : ''}</dl></div>`;
+}
+
+/* ---------- quadro dei bias: lettura in pochi secondi ---------- */
+const CONV = { alta: 'convinzione alta', media: 'convinzione media', bassa: 'convinzione bassa' };
+function quadro(L, h) {
+  const rows = L.rows.filter(r => r.quality?.[h]?.dir), none = L.rows.filter(r => !r.quality?.[h]?.dir && r.h[h].status !== 'dati_insufficienti');
+  const na = L.rows.filter(r => r.h[h].status === 'dati_insufficienti');
+  rows.sort((a, b) => b.quality[h].points - a.quality[h].points || Math.abs(b.h[h].z) - Math.abs(a.h[h].z));
+  const card = r => {
+    const q = r.quality[h], up = q.dir > 0, lv = r.levels, ev = (r.scenarios || [])[0];
+    const [ok, ko] = lv ? (up ? [lv.up, lv.down] : [lv.down, lv.up]) : [];
+    return `<a class="qc ${up ? 'up' : 'dn'}" href="#${r.pair}">
+     <div class="qh"><span class="pr">${fmtPair(r.pair)}</span><span class="dir">${up ? '▲ Long' : '▼ Short'}</span><span class="conv ${q.level}" title="${q.points > 0 ? '+' : ''}${q.points} punti"><i></i><i></i><i></i>&nbsp;${CONV[q.level]}</span></div>
+     <div class="fx">${q.factors.map(f => `<span class="${f.v > 0 ? 'p' : 'm'}">${f.v > 0 ? '+' : '−'} ${esc(f.t)}</span>`).join('') || '<span>nessun fattore oltre ai tassi</span>'}</div>
+     ${lv ? `<div class="lv">Conferma ${up ? 'sopra' : 'sotto'} <b>${ok}</b> · in dubbio ${up ? 'sotto' : 'sopra'} <b>${ko}</b> <span class="small">(fixing ${dIt(lv.ref_date)}: ${lv.ref})</span></div>` : ''}
+     ${ev ? `<div class="ev"><b>${esc(ev.ccy)} ${esc(ev.title)}</b>, ${rome(ev.time_utc)}${ev.consensus ? ` · cons. ${esc(ev.consensus)}` : ''}<br>sopra il consenso <b>${esc(ev.above)}</b> la tesi, sotto <b>${esc(ev.below)}</b></div>` : ''}
+    </a>`;
+  };
+  return `<h2>Bias di oggi a ${h} sedute</h2>
+  <p class="qlegend">Direzione dal repricing dei tassi. La convinzione somma i fattori a favore (+) e contro (−): flussi, edge storico, altro orizzonte, banche, pricing, driver, regime, eventi. Alta = almeno +2, media = 0 o +1, bassa = negativa.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE: i tassi sono quelli della sera prima.</b>' : ''}</p>
+  ${rows.length ? `<div class="qd">${rows.map(card).join('')}</div>` : '<p class="qnone">Nessuna coppia con un bias direzionale su questo orizzonte.</p>'}
+  <p class="qnone"><b>Senza bias:</b> ${none.map(r => `<a href="#${r.pair}">${fmtPair(r.pair)}</a>`).join(', ') || 'nessuna'}${na.length ? ` · <b>dati insufficienti:</b> ${na.map(r => fmtPair(r.pair)).join(', ')}` : ''}</p>`;
+}
+
+function scenBlock(c, H) {
+  const sc = c.scenarios || [];
+  if (!sc.length) return '';
+  return `<div class="blk"><h2>Scenari sugli eventi della settimana</h2><div class="scroll"><table><thead><tr><th>Evento</th><th>Quando</th><th>Consenso</th><th>Sopra il consenso</th><th>Sotto il consenso</th></tr></thead><tbody>
+   ${sc.map(e => `<tr><td><b>${esc(e.ccy)}</b> ${esc(e.title)}${e.top ? ' <span class="flag">chiave</span>' : ''}</td><td>${rome(e.time_utc)}</td><td>${esc(e.consensus ?? 'n.d.')}${e.previous ? ` <span class="mut small">(prec. ${esc(e.previous)})</span>` : ''}</td><td>${esc(e.above)}</td><td>${esc(e.below)}</td></tr>`).join('')}</tbody></table></div>
+   ${c.levels ? `<p class="small mut">Livelli di riferimento dal fixing del ${dIt(c.levels.ref_date)} (${c.levels.ref}): ${c.levels.down} e ${c.levels.up}, cioè un range medio a 5 sedute (${c.levels.range_pct}%) sotto e sopra.</p>` : ''}</div>`;
 }

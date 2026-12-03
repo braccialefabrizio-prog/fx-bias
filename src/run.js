@@ -10,6 +10,7 @@ import { runBacktest } from './backtest.js';
 import { addDays } from './util.js';
 import { loadReports } from './reports.js';
 import { ratesPremium, mppNotes } from './mpp.js';
+import { priceLevels, eventScenarios, conviction, levelNotes } from './quadro.js';
 
 const args = new Set(process.argv.slice(2));
 const cfg = readJson(path.join(ROOT, 'config', 'model.json'));
@@ -64,7 +65,8 @@ export async function main() {
   const prevSignals = lastSignals(sigDir);
   const R = computeAll(S, cfg, { now, prevSignals });
   const sameDay = prevSignals?.[0]?.signal_date === R.asOf && prevSignals?.[0]?.model_version === cfg.version;
-  if (!sameDay && R.signals.some(x => x.method)) fs.appendFileSync(path.join(sigDir, R.asOf.slice(0, 7) + '.jsonl'), R.signals.map(s => JSON.stringify(s)).join('\n') + '\n');
+  // il giro intraday (dopo il fixing BCE) aggiorna la dashboard ma non registra i segnali: lo fa solo il giro serale, con i tassi del giorno
+  if (!process.env.FXB_INTRADAY && !sameDay && R.signals.some(x => x.method)) fs.appendFileSync(path.join(sigDir, R.asOf.slice(0, 7) + '.jsonl'), R.signals.map(s => JSON.stringify(s)).join('\n') + '\n');
   log('segnali', R.signals.length, 'al', R.asOf, sameDay ? '(già registrati per questa seduta)' : '');
 
   // view delle banche: consenso per valuta e orizzonte, bias di coppia, idee, conferme da tassi e COT
@@ -89,6 +91,15 @@ export async function main() {
     }
   }
 
+  // quadro di lettura rapida: scenari sugli eventi, livelli di prezzo, convinzione per orizzonte
+  const intraday = !!process.env.FXB_INTRADAY;
+  for (const c of R.cards) {
+    c.bank_bias = BL.pairs[c.pair]?.bias || null;
+    c.scenarios = eventScenarios(c, S.events, now);
+    c.levels = priceLevels(c);
+    c.invalid = [...(c.invalid || []), ...levelNotes(c, c.levels)];
+    c.quality = Object.fromEntries(cfg.horizons.map(h => [h, conviction(c, h, cfg)]));
+  }
   // stato delle serie: obsolete, mancanti, proxy
   for (const c of cfg.currencies) for (const id of ['fx.' + c, 'y2.' + c, 'ois.' + c]) {
     if (id === 'fx.EUR') continue;
@@ -109,6 +120,7 @@ export async function main() {
   fs.mkdirSync(path.join(OUT, 'pairs'), { recursive: true });
   const rows = R.cards.map(c => ({ pair: c.pair, base: c.base, quote: c.quote, method: c.method, method_label: c.method_label, driver: c.driver, updated: c.rates_obs_date, divergent: c.divergent,
     h: Object.fromEntries(cfg.horizons.map(h => [h, { status: c.horizons[h].status, D: c.horizons[h].D, delta: c.horizons[h].delta, z: c.horizons[h].z }])),
+    quality: c.quality, levels: c.levels, scenarios: c.scenarios.filter(e => e.top).slice(0, 3),
     score: c.score, mpp: c.mpp?.pair_score ?? null, regime_uor: c.uor?.regime || null, flows: c.uor ? Object.fromEntries(cfg.horizons.map(h => [h, c.uor.flows[h]])) : null, driver_broken: !!c.uor?.driver?.broken,
     next_event: c.events.filter(e => !e.none).sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0] || null,
     banks: (c.banks || []).filter(x => x.idea && x.idea.status !== 'chiusa' && !x.stale).map(x => ({ bank: x.bank, dir: x.idea.pair_dir, status: x.idea.status, date: x.date })),
@@ -127,7 +139,7 @@ export async function main() {
     writeJson(path.join(OUT, 'changes.json'), ch);
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
-  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), rows, cot: R.cot, uor: R.uor });
+  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });
