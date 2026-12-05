@@ -27,12 +27,12 @@ export function excursions(price, s, e) {
 }
 
 /** Netto Number = variazione / ((escursione contraria + risk budget) / 2). dir = +1 long, -1 short, 0 = misura del mercato (long se su, short se giù). */
-export function nettoNumber(price, s, e, rb, dir = 0) {
+export function nettoNumber(price, s, e, rb, dir = 0, cost = 0) {
   const r = lr(price, e, s); if (r == null || !rb) return null;
   const { mae, mfe } = excursions(price, s, e);
   // dir = 0: misura del mercato con segno (positivo se il cambio sale), escursione contraria rispetto al verso del movimento
   const d = dir || (r >= 0 ? 1 : -1), adverse = d > 0 ? mae : mfe;
-  return (dir ? r * dir : r) / ((adverse + rb) / 2);
+  return (dir ? r * dir - cost : r) / ((adverse + rb) / 2);
 }
 
 /** Score 1-100 dalla tabella del libro (Regime Profitability Factor): -1..0 → 0-25, 0..0,5 → 26-50, 0,5..1,5 → 51-75, 1,5..5 → 76-100. */
@@ -150,10 +150,99 @@ export function flowsSignal(price, i, cfg) {
   return r20 != null && Math.abs(r20) >= cfg.uor.trendMin ? Math.sign(r20) : 0;
 }
 /** Ritorno alla media: solo orizzonte breve e solo in regime di range; contro il movimento a 5 sedute oltre 1 range medio. */
-export function meanRevSignal(price, i, h, cfg) {
+export function meanRevSignal(price, i, h, cfg, D = null) {
   if (h !== cfg.horizons[0]) return 0;
+  if (D && cfg.uor.mrShockFilter && recentShock(price, D, i, cfg, cfg.uor.mrShockDays)) return 0; // regola 9: mai contro una sorpresa dei tassi
   const ps = priceState(price, i, cfg); if (ps.state !== 'range') return 0;
   const r5 = roney(price, i, 5, cfg.uor.riskLookback);
   return r5 != null && Math.abs(r5) >= cfg.uor.mrMin ? -Math.sign(r5) : 0;
 }
-export const STRATEGY_LABEL = { proxy2y: 'Tassi (proxy 2y)', ois: 'Tassi (OIS)', flussi: 'Flussi', media: 'Ritorno alla media' };
+export const STRATEGY_LABEL = { proxy2y: 'Tassi (proxy 2y)', ois: 'Tassi (OIS)', flussi: 'Flussi', media: 'Ritorno alla media', shock: 'Shock dei tassi', disloc: 'Dislocazione dai driver', cot: 'COT da seguire' };
+
+/* ---------- strategie da The Art of Currency Trading (B. Donnelly) ---------- */
+/** Shock dei tassi (regola 9: le sorprese delle banche centrali si seguono): variazione del differenziale in un giorno oltre shockZ
+ *  deviazioni standard (252 sedute precedenti) e cambio mosso nello stesso verso per almeno shockMinRange range medi. Ritorna +1/-1/0. */
+export function ratesShock(price, D, i, cfg) {
+  const u = cfg.uor; if (D[i] == null || D[i - 1] == null) return 0;
+  const xs = []; for (let k = Math.max(1, i - 252); k < i; k++) if (D[k] != null && D[k - 1] != null) xs.push(D[k] - D[k - 1]);
+  if (xs.length < 120) return 0;
+  const sd = std(xs); if (!sd) return 0;
+  const z = (D[i] - D[i - 1]) / sd, r1 = roney(price, i, 1, u.riskLookback);
+  return Math.abs(z) >= u.shockZ && r1 != null && Math.sign(r1) === Math.sign(z) && Math.abs(r1) >= u.shockMinRange ? Math.sign(z) : 0;
+}
+/** Shock dei tassi nelle ultime n sedute (incluso i): direzione dell'ultimo, o 0. */
+export function recentShock(price, D, i, cfg, n = 5) {
+  if (!D) return 0;
+  for (let k = i; k > i - n && k > 1; k--) { const s = ratesShock(price, D, k, cfg); if (s) return s; }
+  return 0;
+}
+
+/** Minimi quadrati con intercetta: y ~ X (colonne). Ritorna { beta, r2 } o null. */
+function ols(y, X) {
+  const n = y.length, p = X.length + 1; if (n < p + 10) return null;
+  const row = t => [1, ...X.map(c => c[t])];
+  const XtX = Array.from({ length: p }, () => Array(p).fill(0)), Xty = Array(p).fill(0);
+  for (let t = 0; t < n; t++) { const r = row(t); for (let a = 0; a < p; a++) { Xty[a] += r[a] * y[t]; for (let b = 0; b < p; b++) XtX[a][b] += r[a] * r[b]; } }
+  // eliminazione di Gauss
+  const M = XtX.map((r, a) => [...r, Xty[a]]);
+  for (let c = 0; c < p; c++) {
+    let piv = c; for (let r = c + 1; r < p; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+    if (Math.abs(M[piv][c]) < 1e-12) return null;
+    [M[c], M[piv]] = [M[piv], M[c]];
+    for (let r = 0; r < p; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k <= p; k++) M[r][k] -= f * M[c][k]; }
+  }
+  const beta = M.map((r, a) => r[p] / r[a]);
+  const ym = mean(y); let ss = 0, sr = 0;
+  for (let t = 0; t < n; t++) { const f = row(t).reduce((s, v, a) => s + v * beta[a], 0); ss += (y[t] - ym) ** 2; sr += (y[t] - f) ** 2; }
+  return { beta, r2: ss ? 1 - sr / ss : 0 };
+}
+
+/** Driver della coppia (Fig. 8.9 di Donnelly, con i dati disponibili): differenziale tassi sempre; petrolio se c'è il CAD;
+ *  S&P 500 se c'è JPY, AUD o NZD. Ritorna [{ name, s }] dove s è la serie allineata alle date. */
+export function pairDrivers(b, q, D, ctx) {
+  const out = [{ name: 'tassi', s: D }];
+  if ((b === 'CAD' || q === 'CAD') && ctx.oil) out.push({ name: 'petrolio', s: ctx.oil, log: true });
+  if (['JPY', 'AUD', 'NZD'].some(c => c === b || c === q) && ctx.risk) out.push({ name: 'S&P 500', s: ctx.risk, log: true });
+  return out;
+}
+
+/** Dislocazione valuta-driver (cap. 8): la coppia si è allontanata dal valore implicato dai suoi driver nelle ultime dislocDays sedute?
+ *  Stima su dislocFit sedute precedenti; residuo cumulato in range medi. Segnale verso il valore dei driver, solo se il modello spiega
+ *  abbastanza (R² ≥ dislocMinR2) e i driver non tirano in versi opposti (niente venti contrari). */
+export function dislocation(price, drivers, i, cfg) {
+  const u = cfg.uor, n = u.dislocDays, fitEnd = i - n, fitStart = fitEnd - u.dislocFit; if (fitStart < 2 || !drivers?.length || !drivers[0].s) return null;
+  const chg = (d, k) => { const a = d.s[k], b = d.s[k - 1]; if (a == null || b == null) return null; return d.log ? (a > 0 && b > 0 ? Math.log(a / b) * 100 : null) : a - b; };
+  const y = [], X = drivers.map(() => []);
+  for (let k = fitStart + 1; k <= fitEnd; k++) {
+    const r = lr(price, k, k - 1), xs = drivers.map(d => chg(d, k)); if (r == null || xs.some(v => v == null)) continue;
+    y.push(r); xs.forEach((v, j) => X[j].push(v));
+  }
+  const m = ols(y, X); if (!m || m.r2 < u.dislocMinR2) return null;
+  const actual = lr(price, i, fitEnd); if (actual == null) return null;
+  const contrib = drivers.map((d, j) => { let s = 0; for (let k = fitEnd + 1; k <= i; k++) { const v = chg(d, k); if (v != null) s += v; } return m.beta[j + 1] * s; });
+  const implied = contrib.reduce((a, v) => a + v, 0), ru = riskUnit(price, i, n, u.riskLookback); if (!ru) return null;
+  const z = (actual - implied) / ru;
+  const big = contrib.filter(v => Math.abs(v) >= 0.25 * ru), conflict = big.some(v => Math.sign(v) !== Math.sign(big[0]));
+  return { lookback: n, z: round(z, 2), r2: round(m.r2, 2), implied_pct: round(implied, 2), actual_pct: round(actual, 2), conflict, drivers: drivers.map(d => d.name),
+    dir: !conflict && Math.abs(z) >= u.dislocZ ? -Math.sign(z) : 0 };
+}
+
+/** COT da seguire (cap. 9): direzione della variazione a 4 settimane del netto/OI di ciascuna valuta, oltre cotNewFlow punti. */
+export function cotFollowDir(rowsB, rowsQ, instant, cfg) {
+  const s = rows => { const av = rows.filter(r => r.available_at <= instant && r.oi); if (av.length < 6) return null;
+    const cur = av.at(-1), prev = av.at(-5); const ch = cur.net / cur.oi * 100 - prev.net / prev.oi * 100;
+    return Math.abs(ch) >= cfg.uor.cotNewFlow ? Math.sign(ch) : 0; };
+  const a = s(rowsB), b = s(rowsQ); if (a == null && b == null) return 0;
+  return Math.sign((a ?? 0) - (b ?? 0));
+}
+
+/** Costo di un'operazione in % del prezzo: spread andata e ritorno + swap (carry) per h sedute, dalla parte di chi la tiene. */
+export function tradeCostPct(b, q, price, dir, h, rb_, rq_, cfg) {
+  const c = cfg.costs; if (!c || !price) return 0;
+  const pair = b + q, major = c.majors.includes(pair), cross = !major && (['EUR', 'GBP', 'JPY'].includes(b) || ['EUR', 'GBP', 'JPY'].includes(q)) && c.crossesEurGbpJpy;
+  const pips = major ? c.spreadPips.major : cross ? c.spreadPips.cross : c.spreadPips.other;
+  const pip = q === 'JPY' ? 0.01 : 0.0001, spread = pips * pip / price * 100;
+  const carry = rb_ != null && rq_ != null ? dir * (rb_ - rq_) * h / 252 : 0; // % guadagnata (o pagata) tenendo la posizione
+  const markup = c.swapMarkupPctYear * h / 252;
+  return spread - carry + markup;
+}

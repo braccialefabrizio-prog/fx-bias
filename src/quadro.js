@@ -37,26 +37,61 @@ export function eventScenarios(card, events, now, days = 7) {
     });
 }
 
-/** Convinzione del bias su un orizzonte: somma di fattori a favore (+1) e contro (-1), ciascuno con il suo motivo. */
+/** Convinzione a stelle (checklist di Donnelly): quattro rami indipendenti, una stella per ramo a favore, un ramo contro ne toglie una.
+ *  Massimo 4 stelle: la quinta è del trader (lettura del grafico/AMT). Ogni fattore resta elencato con il suo motivo. */
 export function conviction(card, h, cfg) {
   // direzione = strategia con più edge nel regime attuale (Strategy Grid); senza edge positivo la coppia non è operativa
   const st = card.strategy?.[h], best = st?.best;
-  if (!st?.operativo) return { level: best ? 'non operativo' : card.horizons?.[h]?.status === 'dati_insufficienti' ? 'n.d.' : 'nessun segnale', points: 0, dir: 0, factors: [], strategy: best?.label || null, score: best?.score ?? null };
-  const dir = best.dir;
-  const F = [], add = (v, t) => F.push({ v, t });
-  if (best.strategy !== 'proxy2y' && best.strategy !== 'ois') { const rd = dirOf(card.horizons?.[h]?.status); if (rd) add(rd === dir ? 1 : -1, rd === dir ? 'tassi d\'accordo' : 'tassi contro'); }
-  const f = card.uor?.flows?.[h], cu = cfg.uor || {};
-  const mr = best.strategy === 'media'; // il ritorno alla media va per definizione contro i flussi recenti: flussi e trend non contano
-  if (!mr && f?.roney != null) { if (f.roney * dir >= (cu.flowsSupport ?? 1)) add(1, 'flussi a favore'); else if (f.netto != null && f.netto * dir <= (cu.flowsContrary ?? -0.5)) add(-1, 'flussi contrari'); }
-  const s = best.score; if (s >= 51) add(1, `edge storico ${s}`);
-  const other = card.horizons?.[h === cfg.horizons[0] ? cfg.horizons[1] : cfg.horizons[0]]?.status; if (dirOf(other) === -dir) add(-1, 'tassi contrari sull’altro orizzonte'); else if (dirOf(other) === dir) add(1, 'tassi concordi sull’altro orizzonte');
-  const bk = card.bank_bias?.[h === cfg.horizons[0] ? 'tattico' : 'm1_3']; if (bk?.label && dirOf(bk.label)) add(dirOf(bk.label) === dir ? 1 : -1, dirOf(bk.label) === dir ? 'banche d\'accordo' : 'banche contro');
-  if (card.mpp?.pair_score != null && Math.abs(card.mpp.pair_score) >= 0.5) add(Math.sign(card.mpp.pair_score) === dir ? 1 : -1, Math.sign(card.mpp.pair_score) === dir ? 'pricing a favore' : 'pricing contro');
-  if (card.uor?.driver?.broken) add(-1, 'driver tassi scollegato');
-  if (!mr && card.uor?.state?.state === 'trend' && Math.sign(card.uor.state.r20) === -dir) add(-1, 'prezzo in trend opposto');
-  if (h === cfg.horizons[0] && card.scenarios?.some(e => e.top)) add(-1, 'evento chiave nella finestra');
+  if (!st?.operativo) return { level: best ? 'non operativo' : card.horizons?.[h]?.status === 'dati_insufficienti' ? 'n.d.' : 'nessun segnale', points: 0, stars: 0, dir: 0, factors: [], branches: [], warnings: [], strategy: best?.label || null, score: best?.score ?? null };
+  const dir = best.dir, cu = cfg.uor || {}, F = [], add = (v, t, br) => F.push({ v, t, br });
+  const other = h === cfg.horizons[0] ? cfg.horizons[1] : cfg.horizons[0], mr = best.strategy === 'media' || best.strategy === 'disloc'; // strategie di rientro: vanno per definizione contro flussi e trend recenti
+  // 1. fondamentali: tassi, banche, pricing di mercato vs banche
+  const rd = dirOf(card.horizons?.[h]?.status); if (rd && best.strategy !== 'proxy2y' && best.strategy !== 'ois') add(rd === dir ? 1 : -1, rd === dir ? 'tassi d\'accordo' : 'tassi contro', 'fond');
+  const ro = dirOf(card.horizons?.[other]?.status); if (ro) add(ro === dir ? 1 : -1, ro === dir ? 'tassi concordi sull’altro orizzonte' : 'tassi contrari sull’altro orizzonte', 'fond');
+  const bk = card.bank_bias?.[h === cfg.horizons[0] ? 'tattico' : 'm1_3']; if (bk?.label && dirOf(bk.label)) add(dirOf(bk.label) === dir ? 1 : -1, dirOf(bk.label) === dir ? 'banche d\'accordo' : 'banche contro', 'fond');
+  if (card.mpp?.pair_score != null && Math.abs(card.mpp.pair_score) >= 0.5) add(Math.sign(card.mpp.pair_score) === dir ? 1 : -1, Math.sign(card.mpp.pair_score) === dir ? 'pricing a favore (non ancora nel prezzo)' : 'pricing contro (già nel prezzo)', 'fond');
+  // 2. prezzo e cross-asset: flussi, trend, dislocazione dai driver, legame con i tassi
+  const f = card.uor?.flows?.[h];
+  if (!mr && f?.roney != null) { if (f.roney * dir >= (cu.flowsSupport ?? 1)) add(1, 'flussi a favore', 'px'); else if (f.netto != null && f.netto * dir <= (cu.flowsContrary ?? -0.5)) add(-1, 'flussi contrari', 'px'); }
+  if (!mr && card.uor?.state?.state === 'trend' && Math.sign(card.uor.state.r20) === -dir) add(-1, 'prezzo in trend opposto', 'px');
+  const sg = card.uor?.signals; if (sg?.disloc && best.strategy !== 'disloc') add(sg.disloc === dir ? 1 : -1, sg.disloc === dir ? 'prezzo staccato dai driver nel verso giusto' : 'prezzo staccato dai driver nel verso opposto', 'px');
+  if (card.uor?.driver?.broken) add(-1, 'driver tassi scollegato', 'px');
+  // 3. posizionamento (COT): affollato dalla nostra parte = contro; spazio e flusso nuovo nel nostro verso = a favore
+  const cb = card.cot?.[card.base], cq = card.cot?.[card.quote], pc = x => x?.percentile ?? null, chg = x => x?.net_pct_oi != null && x?.prev_net_pct_oi != null ? x.net_pct_oi - x.prev_net_pct_oi : null;
+  if (cb || cq) {
+    const crowdedWith = (dir > 0 ? pc(cb) >= 90 || (pc(cq) != null && pc(cq) <= 10) : pc(cq) >= 90 || (pc(cb) != null && pc(cb) <= 10));
+    const flow = (chg(cb) ?? 0) - (chg(cq) ?? 0);
+    if (crowdedWith) add(-1, 'posizionamento già affollato nel nostro verso', 'pos');
+    else if (flow * dir >= 2) add(1, 'speculativi che entrano nel nostro verso', 'pos');
+  }
+  // 4. edge storico della strategia scelta
+  if (best.score >= 51) add(1, `edge storico ${best.score}`, 'edge');
+  if (h === cfg.horizons[0] && card.scenarios?.some(e => e.top)) add(-1, 'evento chiave nella finestra', 'ev');
+  // stelle: un ramo vale +1 se il saldo dei suoi fattori è positivo, -1 se negativo
+  const BR = { fond: 'Fondamentali', px: 'Prezzo e cross-asset', pos: 'Posizionamento', edge: 'Edge storico' }, branches = [];
+  let stars = 0;
+  for (const [k, label] of Object.entries(BR)) { const net = F.filter(x => x.br === k).reduce((a, x) => a + x.v, 0); const v = Math.sign(net); branches.push({ k, label, v }); stars += v; }
+  if (F.some(x => x.br === 'ev')) stars -= 1;
+  stars = Math.max(0, Math.min(4, stars));
   const pts = F.reduce((a, x) => a + x.v, 0);
-  return { level: pts >= 2 ? 'alta' : pts >= 0 ? 'media' : 'bassa', points: pts, dir, factors: F, strategy: best.label, score: best.score, regime: st.regime };
+  return { level: stars >= 3 ? 'alta' : stars >= 1 ? 'media' : 'bassa', stars, points: stars * 10 + pts, dir, factors: F.map(({ v, t }) => ({ v, t })), branches, warnings: warnings(card, h, dir, cfg), strategy: best.label, score: best.score, regime: st.regime };
+}
+
+/** Avvisi (Donnelly): "compra la voce, vendi il fatto" e sentiment retail contro posizionamento degli speculativi. */
+export function warnings(card, h, dir, cfg) {
+  const W = [], f20 = card.uor?.flows?.[cfg.horizons[1]]?.roney;
+  for (const [ccy, side] of [[card.base, dir], [card.quote, -dir]]) {
+    const p = card.mpp?.[ccy === card.base ? 'base' : 'quote'];
+    if (p?.prob_mercato_prossima != null && p.prob_mercato_prossima >= 80 && side > 0 && f20 != null && f20 * dir >= 1)
+      W.push({ k: 'voce_fatto', t: `Compra la voce, vendi il fatto: la prossima mossa ${p.readings?.[0]?.cb || ccy} è prezzata al ${p.prob_mercato_prossima}% e il cambio ha già fatto ${Math.abs(f20).toFixed(1)} range in 20 sedute nel nostro verso. Se la mossa arriva come atteso, la valuta può scendere.` });
+  }
+  const rt = card.retail, cb = card.cot?.[card.base], cq = card.cot?.[card.quote];
+  if (rt?.long_pct != null && (cb || cq)) {
+    const retailDir = rt.long_pct >= (cfg.retail?.imbalancePct ?? 65) ? 1 : 100 - rt.long_pct >= (cfg.retail?.imbalancePct ?? 65) ? -1 : 0;
+    const specDir = Math.sign((cb?.net_pct_oi ?? 0) - (cq?.net_pct_oi ?? 0));
+    if (retailDir && specDir && retailDir === -specDir) W.push({ k: 'sentiment_pos', t: `Sentiment e posizionamento divergono: retail ${retailDir > 0 ? 'long' : 'short'} (${rt.long_pct}% long), speculativi COT dal lato opposto. Il sentiment non è posizionamento: di solito il prezzo va con gli speculativi${specDir === dir ? ', cioè con noi' : ', cioè contro di noi'}.` });
+  }
+  return W;
 }
 
 /** Testo invalidazione/conferma in prezzo per la scheda e per l'indicatore. */

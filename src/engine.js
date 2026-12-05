@@ -3,7 +3,7 @@
 import { signalInstant, std, mean, corr, percentileRank, round, addDays } from './util.js';
 import { valueAt } from './store.js';
 import { reportsForPair, divergences } from './reports.js';
-import { priceState, volState, currencyStrength, rangeBreakout, riskRegime, safeHavenTest, driverBreak, cotState, regimeKey, nettoNumber, riskUnit, roney } from './uor.js';
+import { priceState, volState, currencyStrength, rangeBreakout, riskRegime, safeHavenTest, driverBreak, cotState, regimeKey, nettoNumber, riskUnit, roney, ratesShock, dislocation, pairDrivers, cotFollowDir } from './uor.js';
 
 export const pairsOf = cfg => { const o = cfg.pairOrder, out = []; for (let i = 0; i < o.length; i++) for (let j = i + 1; j < o.length; j++) out.push([o[i], o[j]]); return out; };
 export const LABEL = { rialzista: 'Rialzista', ribassista: 'Ribassista', neutrale: 'Neutrale', dati_insufficienti: 'Dati insufficienti' };
@@ -64,7 +64,7 @@ export function chooseMethod(A, cfg, b, q, i) {
 
 /* ---------- COT ---------- */
 const COTIDX = new WeakMap();
-function cotIndex(cot) {
+export function cotIndex(cot) {
   let m = COTIDX.get(cot); if (m) return m; m = {};
   for (const r of cot) (m[r.ccy] ||= []).push(r);
   for (const k in m) m[k].sort((a, b) => a.report_date.localeCompare(b.report_date));
@@ -177,7 +177,7 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
     const Dser = H._series?.D || []; delete H._series;
     let reg = null, Draw = null;
     if (method) { const pre = method === 'ois' ? 'ois.' : 'y2.', xa = byDate(pre + b) || [], xb = byDate(pre + q) || []; Draw = dates.map((_, i) => xa[i] != null && xb[i] != null ? (xa[i] - xb[i]) * 100 : null); reg = regimeOf(price, Draw, ctx, last, cfg, b, q); }
-    const uor = U ? pairUor(cfg, price, Draw, last) : null;
+    const uor = U ? pairUor(cfg, price, Draw, last, { b, q, ctx, cot: S.cot, instant: T }) : null;
     const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, macro: macroNow, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
     card.banks = reportsForPair(S.reports || [], pair, dates[last]).map(br => { const d = divergences(br, cfg.horizons, H, cotNow[b], cotNow[q]); return { ...br, diverge: d.out, agree: d.agree }; });
     cards.push(card);
@@ -194,10 +194,16 @@ function globalUor(S, cfg, ctx, allPrices, i, T) {
     strength: Object.fromEntries(cfg.horizons.map(h => [h, currencyStrength(allPrices, i, h, cfg)])),
     cot: Object.fromEntries(cfg.currencies.map(c => [c, cotState(cotRows(S.cot, c), T, cfg)])) };
 }
-export function pairUor(cfg, price, Draw, i) {
+export function pairUor(cfg, price, Draw, i, x = null) {
   const ps = priceState(price, i, cfg), vs = volState(price, i, cfg), L = cfg.uor.riskLookback;
   const flows = Object.fromEntries(cfg.horizons.map(h => { const rb = riskUnit(price, i, h, L); return [h, { roney: round(roney(price, i, h, L), 2), netto: round(nettoNumber(price, i - h, i, rb), 2), risk_unit_pct: round(rb, 2) }]; }));
-  return { state: ps, vol: vs, regime: regimeKey(ps, vs), flows, breakout: rangeBreakout(price, i, cfg), driver: Draw ? driverBreak(price, Draw, i, cfg) : null };
+  // segnali delle strategie di Donnelly, calcolati sulle serie complete (la scelta della strategia avviene in run.js con la griglia del backtest)
+  let signals = null;
+  if (x) {
+    const D = Draw ? Draw.map(v => v == null ? null : v) : null, disl = D ? dislocation(price, pairDrivers(x.b, x.q, D, x.ctx), i, cfg) : null;
+    signals = { shock: D ? ratesShock(price, D, i, cfg) : 0, disloc: disl?.dir || 0, disloc_detail: disl, cot: cotFollowDir(cotRows(x.cot, x.b), cotRows(x.cot, x.q), x.instant, cfg) };
+  }
+  return { state: ps, vol: vs, regime: regimeKey(ps, vs), flows, breakout: rangeBreakout(price, i, cfg), driver: Draw ? driverBreak(price, Draw, i, cfg) : null, signals };
 }
 const CYCLICAL = ['AUD', 'NZD', 'CAD', 'NOK', 'SEK'];
 function uorNotes(o, dir, supports, doubts, context) {

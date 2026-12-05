@@ -1,6 +1,7 @@
 // Moduli Unit-of-Risk: formule verificate sugli esempi numerici del libro (The Global Macro Edge, cap. 5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { nettoNumber, scoreFromNetto, excursions, cotState, roney } from '../src/uor.js';
 
 // prezzi costruiti in modo che le variazioni log in % coincidano con i "pip" dell'esempio
@@ -58,4 +59,47 @@ test('MPP tassi: campo strutturato e premio per valuta', () => {
     { bank: 'B', date: '2026-11-25', central_banks: { BoE: 'BoE farà meno del prezzato, rialzo a febbraio' } }];
   const P = ratesPremium(recs, '2026-12-01');
   assert.equal(P.GBP.n, 2); assert.equal(P.GBP.score, -1.5); assert.equal(P.GBP.asimmetria, 'gia_prezzata');
+});
+
+// ---- Donnelly ----
+import { ratesShock, dislocation, cotFollowDir, tradeCostPct } from '../src/uor.js';
+import { conviction, warnings } from '../src/quadro.js';
+const cfgD = JSON.parse(fs.readFileSync(new URL('../config/model.json', import.meta.url)));
+
+test('shock dei tassi: salto del differenziale e cambio nello stesso verso', () => {
+  const n = 400, price = [], D = [];
+  for (let i = 0; i < n; i++) { price.push(1 + 0.001 * Math.sin(i)); D.push(100 + Math.sin(i * 0.7)); }
+  D[n - 1] = D[n - 2] + 20; price[n - 1] = price[n - 2] * 1.02;
+  assert.equal(ratesShock(price, D, n - 1, cfgD), 1);
+  price[n - 1] = price[n - 2] * 0.98; assert.equal(ratesShock(price, D, n - 1, cfgD), 0);
+});
+
+test('dislocazione: prezzo che si stacca dal driver tassi dà segnale di rientro', () => {
+  const n = 300, price = [], D = [];
+  for (let i = 0; i < n; i++) { const d = 50 * Math.sin(i / 15) + (i % 7) * 0.3; D.push(d); price.push(Math.exp(d / 1000 + (i % 3) * 0.0002)); }
+  for (let i = n - 10; i < n; i++) price[i] *= 1 + 0.008 * (i - n + 11);
+  const r = dislocation(price, [{ name: 'tassi', s: D }], n - 1, cfgD);
+  assert.ok(r && r.z > 0); assert.equal(r.dir, -1);
+});
+
+test('COT da seguire: flusso nuovo su una sola valuta', () => {
+  const row = (d, v) => ({ available_at: d, net: v, oi: 100 });
+  const b = ['01', '08', '15', '22', '29'].map((d, k) => row(`2026-01-${d}`, k * 2)).concat([row('2026-02-01', 10)]), q = b.map(r => ({ ...r, net: 0 }));
+  assert.equal(cotFollowDir(b, q, '2026-02-02T00:00:00Z', cfgD), 1);
+});
+
+test('costi: spread + swap, carry a favore li riduce', () => {
+  const c0 = tradeCostPct('EUR', 'USD', 1.1, 1, 5, 2, 4, cfgD), c1 = tradeCostPct('EUR', 'USD', 1.1, -1, 5, 2, 4, cfgD);
+  assert.ok(c0 > 0 && c1 < c0);
+});
+
+test('stelle: massimo 4, avviso compra la voce vendi il fatto', () => {
+  const card = { base: 'EUR', quote: 'USD', horizons: { 5: { status: 'rialzista' }, 20: { status: 'rialzista' } },
+    strategy: { 5: { operativo: true, best: { strategy: 'proxy2y', dir: 1, score: 60, label: 'Tassi' } } },
+    bank_bias: { tattico: { label: 'rialzista' } }, mpp: { pair_score: 1, base: { prob_mercato_prossima: 90, readings: [{ cb: 'ECB' }] } },
+    uor: { flows: { 5: { roney: 2, netto: 1 }, 20: { roney: 2 } }, state: { state: 'trend', r20: 1 } },
+    cot: { EUR: { percentile: 50, net_pct_oi: 5, prev_net_pct_oi: 1 }, USD: { percentile: 50, net_pct_oi: 0, prev_net_pct_oi: 0 } } };
+  const q = conviction(card, 5, cfgD);
+  assert.equal(q.stars, 4); assert.equal(q.level, 'alta');
+  assert.ok(q.warnings.some(w => w.k === 'voce_fatto'));
 });

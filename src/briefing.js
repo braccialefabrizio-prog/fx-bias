@@ -58,6 +58,24 @@ export function nextReview(at) {
 }
 
 function rationale(c, h, k) {
+  const favored = k.dir > 0 ? c.base : c.quote;
+  const other = k.dir > 0 ? c.quote : c.base;
+  if (k.strategy === 'disloc') {
+    const gap = c.uor?.signals?.disloc_detail;
+    const drivers = gap?.drivers?.join(', ');
+    const period = Number.isInteger(gap?.lookback) ? `In ${gap.lookback} sedute il cambio` : 'Il cambio';
+    const movement = Number.isFinite(gap?.actual_pct) && Number.isFinite(gap?.implied_pct)
+      ? ` ${period} ha segnato ${number(gap.actual_pct)}%, contro ${number(gap.implied_pct)}% implicito nei driver (${drivers || 'modello della coppia'}).`
+      : '';
+    const distance = Number.isFinite(gap?.z) ? ` Lo scarto vale ${number(Math.abs(gap.z))} volte la variazione assoluta media del cambio.` : '';
+    return `Il cambio è ${k.dir > 0 ? 'sotto' : 'sopra'} il valore indicato dai driver.${movement}${distance} La tesi è un rientro dello scarto a favore di ${favored} rispetto a ${other}.`;
+  }
+  if (k.strategy === 'shock') {
+    return `In una seduta il differenziale ${c.base} meno ${c.quote} ha registrato un forte ${k.dir > 0 ? 'aumento' : 'calo'}. Il cambio si è mosso nella stessa direzione. La strategia segue la reazione a favore di ${favored} rispetto a ${other}.`;
+  }
+  if (k.strategy === 'cot') {
+    return `La variazione a quattro settimane del posizionamento netto degli speculatori, in percentuale dell’open interest, favorisce ${favored} rispetto a ${other} nei dati COT disponibili. La strategia segue questo spostamento.`;
+  }
   if (k.strategy === 'media') {
     const move = c.uor?.flows?.[5]?.roney;
     const extent = Number.isFinite(move) ? ` di ${number(Math.abs(move))} volte la variazione assoluta media a 5 sedute` : '';
@@ -68,6 +86,7 @@ function rationale(c, h, k) {
     const extent = Number.isFinite(move) ? `, pari a ${number(Math.abs(move))} volte la variazione assoluta media a 20 sedute` : '';
     return `La strategia segue il ${k.dir > 0 ? 'rialzo' : 'ribasso'} del cambio negli ultimi 20 fixing${extent}. La tesi è che ${k.dir > 0 ? c.base : c.quote} continui a prevalere su ${k.dir > 0 ? c.quote : c.base}.`;
   }
+  if (k.strategy !== 'proxy2y' && k.strategy !== 'ois') return `La griglia seleziona ${k.label} a favore di ${favored} rispetto a ${other}.`;
   const d = c.horizons[h].delta, change = Number.isFinite(d) ? ` di ${number(Math.abs(d), 1)} punti base` : '';
   const instrument = k.strategy === 'ois' ? 'curva OIS' : 'rendimenti governativi a 2 anni usati come proxy';
   return `Il differenziale ${c.base} meno ${c.quote} si è ${k.dir > 0 ? 'alzato' : 'ridotto'}${change} in ${h} sedute (${instrument}). Questo movimento sostiene ${k.dir > 0 ? c.base : c.quote} nella lettura del modello.`;
@@ -108,9 +127,13 @@ function instructions(record) {
     case 'In dubbio': return 'Il fixing ha oltrepassato il livello contrario. Riesamina la tesi e la reazione del prezzo prima di cercare un nuovo ingresso.';
     case 'Confermata dal fixing': return 'Il fixing ha confermato la direzione. Al prossimo controllo verifica la tenuta del livello e della strategia selezionata.';
     default:
+      if (record.strategy === 'disloc') return 'Al prossimo fixing confronta il movimento del cambio con quello implicito nei driver. Verifica se lo scarto si sta chiudendo e se i driver restano concordi.';
+      if (record.strategy === 'shock') return 'Al prossimo fixing verifica se il cambio mantiene il movimento successivo allo shock. Nel riesame serale controlla se il differenziale ha riassorbito il salto.';
+      if (record.strategy === 'cot') return 'Segui il cambio ai fixing intermedi. Alla pubblicazione del prossimo COT verifica se il flusso a quattro settimane si è mantenuto o invertito.';
       if (record.strategy === 'media') return 'Sul grafico AMT cerca il rientro e l’accettazione nel valore. Se il cambio esce dal range, riesamina l’ipotesi di rientro.';
       if (record.strategy === 'flussi') return 'Controlla se il prossimo fixing mantiene la direzione del movimento a 20 sedute e se i flussi superano ancora la soglia.';
-      return 'Al prossimo fixing confronta il prezzo con i livelli iniziali. Nel giro serale verifica se il differenziale continua a sostenere la tesi.';
+      if (record.strategy === 'proxy2y' || record.strategy === 'ois') return 'Al prossimo fixing confronta il prezzo con i livelli iniziali. Nel giro serale verifica se il differenziale continua a sostenere la tesi.';
+      return 'Al prossimo fixing confronta il prezzo con i livelli iniziali e controlla se la griglia seleziona ancora la strategia.';
   }
 }
 function describeChange(current, prior, reopening) {

@@ -115,7 +115,7 @@ async function viewPair(p, L, focusH) {
   return `<section class="band">
   <p class="small"><a href="#classifica">← Classifica</a></p>
   <div class="ph"><h1>${fmtPair(p)}</h1>${H.map(h => `<span>${h}s ${chip(c.horizons[h].status)}</span>`).join('')}${c.divergent ? '<span class="flag">Orizzonti divergenti: leggi entrambe le motivazioni</span>' : ''}${c.method_label ? `<span class="chip ${c.method === 'proxy2y' ? 'px' : ''}">${esc(c.method_label)}</span>` : ''}</div>
-  ${c.quality ? `<p class="small">${H.map(h => { const q = c.quality[h]; return q?.dir ? `<span class="conv ${q.level}"><i></i><i></i><i></i>&nbsp;${h} sedute: ${CONV[q.level]}</span> ` : ''; }).join('')}</p>` : ''}
+  ${c.quality ? `<p class="small">${H.map(h => { const q = c.quality[h]; return q?.dir ? `<span class="conv ${q.level}">${starsHtml(q)}&nbsp;${h} sedute: ${CONV[q.level]}</span> ` : ''; }).join('')}</p>${H.map(h => (c.quality[h]?.warnings || []).map(w => `<p class="warn">⚠ ${h} sedute · ${esc(w.t)}</p>`).join('')).join('')}` : ''}
   ${pairBriefings(c, L, focusH)}
   <p class="verdict"><span class="small mut">Lettura del motore tassi</span><br>${verdict}${c.amt_text ? ' ' + esc(c.amt_text.replace(/^Bias macro [^,]+, /, 'Timing: ')) : ''}</p>
   <div class="g2"><div>
@@ -341,6 +341,7 @@ function uorBlock(c, H) {
 
 /* ---------- quadro dei bias: lettura in pochi secondi ---------- */
 const CONV = { alta: 'convinzione alta', media: 'convinzione media', bassa: 'convinzione bassa' };
+const starsHtml = q => `<span class="stars" aria-label="${q.stars ?? 0} stelle su 5">${'★'.repeat(q.stars ?? 0)}<span class="off">${'★'.repeat(4 - (q.stars ?? 0))}</span><span class="you" title="La quinta stella è tua">☆</span></span>`;
 function quadro(L, h) {
   const noData = r => r.h[h].status === 'dati_insufficienti' && !r.strategy?.[h]?.candidates?.length;
   const rows = L.rows.filter(r => r.quality?.[h]?.dir), none = L.rows.filter(r => !r.quality?.[h]?.dir && !noData(r)), na = L.rows.filter(r => !r.quality?.[h]?.dir && noData(r));
@@ -349,16 +350,17 @@ function quadro(L, h) {
     const q = r.quality[h], up = q.dir > 0, brief = r.briefings?.[h], lv = brief ? brief.levels : r.levels, ev = (r.scenarios || [])[0];
     const [ok, ko] = lv ? (up ? [lv.up, lv.down] : [lv.down, lv.up]) : [];
     return `<a class="qc ${up ? 'up' : 'dn'}" href="#${r.pair}/${h}">
-     <div class="qh"><span class="pr">${fmtPair(r.pair)}</span><span class="dir">${up ? '▲ Long' : '▼ Short'}</span><span class="conv ${q.level}" title="${q.points > 0 ? '+' : ''}${q.points} punti"><i></i><i></i><i></i>&nbsp;${CONV[q.level]}</span></div>
+     <div class="qh"><span class="pr">${fmtPair(r.pair)}</span><span class="dir">${up ? '▲ Long' : '▼ Short'}</span><span class="conv ${q.level}" title="${(q.branches || []).map(b => `${b.label}: ${b.v > 0 ? 'a favore' : b.v < 0 ? 'contro' : 'neutro'}`).join(' · ')}">${starsHtml(q)}</span></div>
      <div class="lv">Strategia con più edge nel regime attuale: <b>${esc(q.strategy)}</b> · score ${q.score}${q.regime ? ` · regime ${esc(q.regime)}` : ''}</div>
      <div class="fx">${q.factors.map(f => `<span class="${f.v > 0 ? 'p' : 'm'}">${f.v > 0 ? '+' : '−'} ${esc(f.t)}</span>`).join('') || '<span>nessun fattore oltre ai tassi</span>'}</div>
+     ${(q.warnings || []).map(w => `<div class="warn">⚠ ${esc(w.t)}</div>`).join('')}
      ${lv ? `<div class="lv">Conferma ${up ? 'sopra' : 'sotto'} <b>${ok}</b> · in dubbio ${up ? 'sotto' : 'sopra'} <b>${ko}</b> <span class="small">(fixing ${dIt(lv.ref_date)}: ${lv.ref})</span></div>` : ''}
      ${ev ? `<div class="ev"><b>${esc(ev.ccy)} ${esc(ev.title)}</b>, ${rome(ev.time_utc)}<br>${scenarioText(ev, h)}</div>` : ''}
      ${brief ? `<div class="brief-link">Briefing a ${h} sedute · riesame ${dIt(brief.due)}</div>` : ''}
     </a>`;
   };
   return `<h2>Bias di oggi a ${h} sedute</h2>
-  <p class="qlegend">Per ogni coppia il backtest confronta tre strategie (tassi, flussi, ritorno alla media) nel regime attuale e mostra quella con più edge; senza edge positivo e robusto la coppia non è operativa. La convinzione somma i fattori a favore (+) e contro (−): flussi, edge storico, altro orizzonte, banche, pricing, driver, regime, eventi. Alta = almeno +2, media = 0 o +1, bassa = negativa.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE: i tassi sono quelli della sera prima.</b>' : ''}</p>
+  <p class="qlegend">Per ogni coppia il backtest confronta sette strategie (tassi, flussi, ritorno alla media, shock dei tassi, dislocazione dai driver, COT) al netto di spread e swap e mostra quella con più edge nel regime attuale. È operativa solo se l’edge è positivo su tutte le coppie, anche negli anni dal 2021, con almeno 30 segnali. Le stelle seguono la checklist di Donnelly: una per ramo a favore (fondamentali, prezzo e cross-asset, posizionamento, edge storico), una in meno per ogni ramo contro e per un evento chiave nella finestra. Massimo ★★★★: la quinta stella è la tua lettura del grafico.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE: i tassi sono quelli della sera prima.</b>' : ''}</p>
   ${rows.length ? `<div class="qd">${rows.map(card).join('')}</div>` : '<p class="qnone">Nessuna coppia con un bias direzionale su questo orizzonte.</p>'}
   <p class="qnone"><b>Non operative</b> (nessuna strategia con edge nel regime attuale): ${none.map(r => `<a href="#${r.pair}">${fmtPair(r.pair)}</a>`).join(', ') || 'nessuna'}${na.length ? ` · <b>dati insufficienti:</b> ${na.map(r => fmtPair(r.pair)).join(', ')}` : ''}</p>`;
 }

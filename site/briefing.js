@@ -14,7 +14,7 @@ export function scenarioText(event, h) {
 function digestRow(r, h) {
   const b = r.briefings[h], q = r.quality[h];
   return `<article class="brief-summary"><div><h3><a href="${link(r.pair,h)}">${fmtPair(r.pair)} · ${side(q.dir)}</a></h3>
-    <span class="brief-meta">${esc(q.strategy)} · convinzione ${esc(q.level)}</span></div>
+    <span class="brief-meta">${esc(q.strategy)} · convinzione ${'★'.repeat(q.stars ?? 0)}${'☆'.repeat(4 - (q.stars ?? 0))} (${esc(q.level)})</span></div>
     <div><p>${esc(b.reason)}</p><p><strong>${esc(b.state)}.</strong> ${esc(b.action)}</p>
     <a class="brief-link" href="${link(r.pair,h)}">Leggi il briefing · riesame ${dIt(b.due)}</a></div></article>`;
 }
@@ -62,7 +62,7 @@ function pairBrief(c, L, h) {
     ${b.active && !expired ? `<section><h4>Prossimo evento</h4>${events(c,h,r)}</section>` : ''}</div>
     ${b.active ? `<details class="brief-details"><summary>Elementi a favore, contrari e storico</summary>
       ${plus.length ? `<p><strong>A favore.</strong> ${esc(plus.join(' · '))}.</p>` : ''}${minus.length ? `<p><strong>In dubbio.</strong> ${esc(minus.join(' · '))}.</p>` : ''}
-      <p>Regime attuale ${esc(r.regime || 'n.d.')}. Score ${number(r.score)}/100 ed edge storico ${number(r.edge,3)} su ${number(r.n)} segnali. ${r.fallback ? 'Il campione riunisce i regimi disponibili per questa strategia sulla coppia.' : 'Il campione riguarda il regime attuale della coppia.'} L’edge confronta il segnale con la direzione opposta prima di spread e swap.</p>${b.context.map(p => `<p>${esc(p)}</p>`).join('')}</details>` : ''}
+      <p>Regime attuale ${esc(r.regime || 'n.d.')}. Score ${number(r.score)}/100 ed edge storico ${number(r.edge,3)} su ${number(r.n)} segnali. ${r.fallback ? 'Il campione riunisce i regimi disponibili per questa strategia sulla coppia.' : 'Il campione riguarda il regime attuale della coppia.'} ${L.model?.grid_costs_estimated ? 'L’edge confronta il segnale, al netto di spread e swap stimati, con la direzione opposta a costi zero.' : 'L’edge confronta le due direzioni prima di spread e swap.'}</p>${b.context.map(p => `<p>${esc(p)}</p>`).join('')}</details>` : ''}
     ${history(b.history)}</article>`;
 }
 export function pairBriefings(c, L, focusH) {

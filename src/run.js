@@ -102,10 +102,12 @@ export async function main() {
     for (const h of cfg.horizons) {
       const cands = [];
       if (c.method && dOf(c.horizons[h].status)) cands.push({ strategy: c.method, dir: dOf(c.horizons[h].status) });
-      if (cfg.uor && i > 40) { const f = flowsSignal(px, i, cfg), m = meanRevSignal(px, i, h, cfg); if (f) cands.push({ strategy: 'flussi', dir: f }); if (m) cands.push({ strategy: 'media', dir: m }); }
+      if (cfg.uor && i > 40) { const f = flowsSignal(px, i, cfg), m = meanRevSignal(px, i, h, cfg, cfg.uor.mrShockFilter ? c.chart?.D : null); if (f) cands.push({ strategy: 'flussi', dir: f }); if (m) cands.push({ strategy: 'media', dir: m }); }
+      const sg_ = c.uor?.signals; if (sg_) for (const k of ['shock', 'disloc', 'cot']) if (sg_[k]) cands.push({ strategy: k, dir: sg_[k] });
       for (const k of cands) { const g = c.uor ? cellFor(k.strategy, c.pair, h, c.uor.regime) : null; Object.assign(k, { label: STRATEGY_LABEL[k.strategy], score: g?.score ?? null, edge: g?.edge ?? null, n: g?.n ?? null, hit_rate: g?.hit_rate ?? null, regime: g ? (g.regime === '*' ? 'tutti i regimi' : g.regime) : null, fallback: !!g?.fallback }); }
       // filtro di robustezza: la strategia deve avere edge positivo anche su tutte le coppie nello stesso regime (no scelta fortunata sulla singola coppia)
-      for (const k of cands) { const gl = G.get(`${k.strategy}|*|${h}|${c.uor?.regime}`) || G.get(`${k.strategy}|*|${h}|*`); k.global_edge = gl?.edge ?? null; k.robust = gl?.edge != null && gl.edge > 0 && (k.n ?? 0) >= (cfg.uor?.minSignalsOperativo ?? 30); }
+      // e deve avere edge positivo anche negli anni recenti (da recentFrom), su tutte le coppie: un vantaggio sparito non si usa
+      for (const k of cands) { const gl = G.get(`${k.strategy}|*|${h}|${c.uor?.regime}`) || G.get(`${k.strategy}|*|${h}|*`), rc = G.get(`${k.strategy}|*|${h}|recenti`); k.global_edge = gl?.edge ?? null; k.recent_edge = rc?.edge ?? null; k.robust = gl?.edge != null && gl.edge > 0 && rc?.edge != null && rc.edge > 0 && (k.n ?? 0) >= (cfg.uor?.minSignalsOperativo ?? 30); }
       const ranked = cands.filter(k => k.score != null && k.robust).sort((a, b) => b.score - a.score);
       const best = ranked[0] || null;
       c.strategy[h] = { best, operativo: !!best && best.score >= minOp, candidates: cands, regime: c.uor?.regime || null };
@@ -171,7 +173,7 @@ export async function main() {
     writeJson(path.join(OUT, 'changes.json'), ch);
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
-  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
+  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });

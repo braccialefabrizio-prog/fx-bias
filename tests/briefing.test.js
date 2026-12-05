@@ -17,6 +17,29 @@ function run(c, journal = [], finalize = true, at = c.as_of + 'T21:45:00.000Z') 
   return makeBriefings([c], journal, {day:c.as_of, now:at, model:'test-v1', horizons:[5,20], finalize});
 }
 
+test('Il briefing spiega dislocazione, shock e COT con i rispettivi dati e controlli', () => {
+  const c = card('2026-12-04', 1, 'disloc');
+  c.uor.signals = { disloc_detail: { lookback: 8, drivers: ['tassi', 'petrolio'], z: -2.31, actual_pct: -1.6, implied_pct: 0.3 } };
+  c.horizons[5].delta = -35;
+  run(c);
+  const b = c.briefings[5];
+  assert.match(b.record.reason, /sotto il valore/);
+  assert.match(b.record.reason, /8 sedute.+-1,6%.+0,3%.+tassi, petrolio/);
+  assert.match(b.record.reason, /2,31 volte/);
+  assert.match(b.action, /scarto si sta chiudendo/);
+  for (const [strategy, reason, action] of [
+    ['shock', /una seduta.+forte calo/, /riassorbito il salto/],
+    ['cot', /quattro settimane.+favorisce GBP rispetto a EUR/, /pubblicazione del prossimo COT/],
+    ['disloc', /sopra il valore/, /driver restano concordi/]
+  ]) {
+    const short = card('2026-12-04', 1, strategy, -1);
+    run(short);
+    assert.match(short.briefings[5].record.reason, reason);
+    assert.match(short.briefings[5].action, action);
+    assert.doesNotMatch(short.briefings[5].record.reason, /rendimenti governativi|undefined/);
+  }
+});
+
 test('La finestra segue il primo fixing dopo l’osservazione, le festività TARGET e l’ora di Roma', () => {
   assert.deepEqual(reviewWindow('2026-04-02','2026-04-02T20:45:00.000Z',5), {first:'2026-04-07',due:'2026-04-14'});
   assert.deepEqual(reviewWindow('2026-12-23','2026-12-23T21:45:00.000Z',5), {first:'2026-12-24',due:'2027-01-04'});

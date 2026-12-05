@@ -1,6 +1,6 @@
 {
   "_nota": "Parametri del modello. Finestre e soglie sono IPOTESI da verificare nel backtest: cambiarle qui crea una nuova versione del modello (aggiorna 'version').",
-  "version": "rates-v1.2-uor",
+  "version": "rates-v1.3-donnelly",
   "currencies": ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD"],
   "pairOrder": ["EUR", "GBP", "AUD", "NZD", "USD", "CAD", "CHF", "JPY"],
   "horizons": [5, 20],
@@ -23,5 +23,10 @@
     "riskLookback": 252, "trendMin": 1.0, "rangeMax": 0.5, "volPctWindow": 756, "volLow": 33, "volHigh": 67,
     "riskOffVixPct": 80, "riskOnVixPct": 40, "riskOffVixJump": 25, "havenLookback": 120, "havenSigma": 1.5,
     "corrShort": 20, "corrLong": 100, "corrLongMin": 0.3, "corrShortMin": 0.1,
-    "cotExtreme": 1.5, "cotNeutral": 0.5, "cotNewFlow": 5, "flowsContrary": -0.5, "flowsSupport": 1.0, "gridMinSignals": 12, "mrMin": 1.0, "minScoreOperativo": 26, "minSignalsOperativo": 30 }
+    "cotExtreme": 1.5, "cotNeutral": 0.5, "cotNewFlow": 5, "flowsContrary": -0.5, "flowsSupport": 1.0, "gridMinSignals": 12, "mrMin": 1.0, "minScoreOperativo": 26, "minSignalsOperativo": 30,
+    "shockZ": 2.5, "shockMinRange": 1.0, "mrShockFilter": false, "recentFrom": "2021-01-01", "mrShockDays": 5,
+    "dislocDays": 10, "dislocFit": 60, "dislocMinR2": 0.1, "dislocZ": 2.0 },
+  "costs": { "_nota": "Costi per operazione nel backtest: spread andata e ritorno in pip (CFD tipici) e swap = carry dal differenziale a 2 anni meno un ricarico annuo.",
+    "majors": ["EURUSD", "USDJPY", "GBPUSD", "USDCHF", "USDCAD", "AUDUSD", "NZDUSD"], "crossesEurGbpJpy": true,
+    "spreadPips": { "major": 1.2, "cross": 2.0, "other": 3.0 }, "swapMarkupPctYear": 1.0 }
 }
