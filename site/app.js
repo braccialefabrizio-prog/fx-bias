@@ -1,6 +1,6 @@
 // Dashboard statica: legge i JSON prodotti dal job e non calcola nulla di nuovo, così ogni numero resta riconducibile agli input.
 import { esc, rome, dIt, fmtPair } from './format.js';
-import { briefingPage, pairBriefings, scenarioText } from './briefing.js';
+import { briefingPage, pairBriefings, scenarioText } from './briefing.js?v=donnelly1';
 import { SPECS, detectType, validate, templateCsv } from './importspec.js';
 
 const $ = s => document.querySelector(s);
@@ -360,7 +360,7 @@ function quadro(L, h) {
     </a>`;
   };
   return `<h2>Bias di oggi a ${h} sedute</h2>
-  <p class="qlegend">Per ogni coppia il backtest confronta sette strategie (tassi, flussi, ritorno alla media, shock dei tassi, dislocazione dai driver, COT) al netto di spread e swap e mostra quella con più edge nel regime attuale. È operativa solo se l’edge è positivo su tutte le coppie, anche negli anni dal 2021, con almeno 30 segnali. Le stelle seguono la checklist di Donnelly: una per ramo a favore (fondamentali, prezzo e cross-asset, posizionamento, edge storico), una in meno per ogni ramo contro e per un evento chiave nella finestra. Massimo ★★★★: la quinta stella è la tua lettura del grafico.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE: i tassi sono quelli della sera prima.</b>' : ''}</p>
+  <p class="qlegend">La griglia confronta tassi (OIS o proxy a 2 anni), flussi, ritorno alla media, shock dei tassi, dislocazione dai driver e COT. Per ogni coppia mostra la strategia ammessa con lo score più alto nel regime attuale. L’edge include spread e swap stimati. La selezione richiede almeno 30 segnali e un edge positivo sia nel regime aggregato sia nel campione aggregato dal 2021. Le stelle riassumono fondamentali, prezzo e cross-asset, posizionamento ed edge storico. Un evento chiave riduce il punteggio. Il modello assegna fino a quattro stelle. La quinta è riservata alla tua lettura del grafico.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE con i tassi della sera precedente.</b>' : ''}</p>
   ${rows.length ? `<div class="qd">${rows.map(card).join('')}</div>` : '<p class="qnone">Nessuna coppia con un bias direzionale su questo orizzonte.</p>'}
   <p class="qnone"><b>Non operative</b> (nessuna strategia con edge nel regime attuale): ${none.map(r => `<a href="#${r.pair}">${fmtPair(r.pair)}</a>`).join(', ') || 'nessuna'}${na.length ? ` · <b>dati insufficienti:</b> ${na.map(r => fmtPair(r.pair)).join(', ')}` : ''}</p>`;
 }
