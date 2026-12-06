@@ -99,6 +99,16 @@ export function cotIndex(cot) {
   for (const k in m) m[k].sort((a, b) => a.report_date.localeCompare(b.report_date));
   COTIDX.set(cot, m); return m;
 }
+/** TFF all'istante del segnale: hedge fund (leveraged) e asset manager in % dell'OI, percentile a 3 anni e variazione a 4 settimane. */
+export function tffAsOf(rows, ccy, instant, cfg) {
+  const all = (rows || []).filter(r => r.ccy === ccy && r.available_at <= instant).sort((a, b) => a.report_date.localeCompare(b.report_date));
+  if (!all.length) return null;
+  const W = cfg.cot.percentileWeeks, rs = all.slice(-W), cur = rs.at(-1), ago = rs.at(-5) || null;
+  const pct = (k, v) => { const h = rs.map(r => r[k]); return Math.round(h.filter(x => x <= v).length / h.length * 100); };
+  return { report_date: cur.report_date, available_at: cur.available_at, weeks: rs.length,
+    lev_pct_oi: cur.lev_pct_oi, lev_percentile: pct('lev_pct_oi', cur.lev_pct_oi), lev_chg4w: ago ? round(cur.lev_pct_oi - ago.lev_pct_oi, 2) : null,
+    am_pct_oi: cur.am_pct_oi, am_percentile: pct('am_pct_oi', cur.am_pct_oi), am_chg4w: ago ? round(cur.am_pct_oi - ago.am_pct_oi, 2) : null };
+}
 export function cotAsOf(cot, ccy, instant, cfg) {
   const all = cotIndex(cot)[ccy] || [];
   // ultimo report già pubblicato all'istante del segnale (i report escono in ordine di data)
@@ -213,6 +223,40 @@ export function macroEventReactions(releases, allPrices, dates, last, cfg, asOf,
   return alerts;
 }
 
+/** Ribilanciamento di fine mese: se l'azionario USA ha corso molto nel mese, i gestori esteri rientrano nel peso neutro vendendo
+ *  azioni USA e dollari nelle ultime sedute (e il contrario dopo un mese molto negativo). Si attiva nelle ultime `window` sedute
+ *  quando il rendimento del mese dell'S&P 500 (noto all'ora del fixing) supera `minZ` deviazioni standard. Le statistiche storiche
+ *  dello stesso segnale (paniere USD dalla seduta dopo il segnale all'ultimo fixing del mese) si ricalcolano a ogni run. */
+export function monthEndFlow(spxObs, dates, instants, last, allPrices, cfg) {
+  const me = cfg.monthEnd; if (!me || !spxObs?.length) return null;
+  const obs = [...spxObs].sort((a, b) => a.d.localeCompare(b.d));
+  const weekdaysLeft = d => { const t = new Date(d + 'T12:00:00Z'), m = t.getUTCMonth(); let n = 0; for (t.setUTCDate(t.getUTCDate() + 1); t.getUTCMonth() === m; t.setUTCDate(t.getUTCDate() + 1)) if (t.getUTCDay() % 6) n++; return n; };
+  const K = weekdaysLeft(dates[last]);
+  const usdP = allPrices.filter(p => p.b === 'USD' || p.q === 'USD').map(p => ({ s: p.b === 'USD' ? 1 : -1, p: p.price }));
+  const usdRet = i => mean(usdP.map(x => x.p[i] && x.p[i - 1] ? Math.log(x.p[i] / x.p[i - 1]) * 100 * x.s : 0));
+  // rendimento del mese per data di chiusura, usando solo le chiusure già pubblicate all'istante del segnale
+  const mtdAt = e => {
+    const t = instants[e], m = dates[e].slice(0, 7); let cur = null, base = null;
+    for (let j = obs.length - 1; j >= 0; j--) { const o = obs[j]; if (o.d > dates[e] || o.avail > t) continue; if (!cur) cur = o; if (o.d.slice(0, 7) < m) { base = o; break; } }
+    if (!cur || !base) return null; return cur.d.slice(0, 7) === m ? Math.log(cur.v / base.v) * 100 : 0;
+  };
+  // storico: per ogni mese chiuso, segnale alla seduta con lo stesso numero di giorni feriali residui
+  const hist = [];
+  for (let i = 30; i < last; i++) {
+    if (dates[i].slice(0, 7) === dates[i + 1].slice(0, 7)) continue;
+    const k = Math.max(1, Math.min(me.window, K || me.window)); let e = i; while (e > 0 && weekdaysLeft(dates[e]) < k) e--;
+    const mtd = mtdAt(e); if (mtd == null) continue;
+    let r = 0; for (let j = e + 1; j <= i; j++) r += usdRet(j);
+    hist.push({ mtd, r });
+  }
+  if (hist.length < 24) return null;
+  const sd = std(hist.map(h => h.mtd)), mtd = mtdAt(last), z = mtd != null && sd ? mtd / sd : null;
+  const sel = hist.filter(h => Math.abs(h.mtd) >= me.minZ * sd).map(h => -Math.sign(h.mtd) * h.r);
+  const stats = { n: sel.length, hit: sel.length ? Math.round(sel.filter(x => x > 0).length / sel.length * 100) : null, avg_pct: sel.length ? round(mean(sel), 2) : null };
+  const active = K >= 1 && K <= me.window && z != null && Math.abs(z) >= me.minZ && stats.n >= 15 && stats.avg_pct > 0;
+  return { active, sessions_left: K, spx_mtd: mtd != null ? round(mtd, 2) : null, z: z != null ? round(z, 2) : null, usd_dir: active ? -Math.sign(mtd) : 0, stats };
+}
+
 /* ---------- regime ---------- */
 const lret = a => a.map((v, i) => i && v != null && a[i - 1] != null ? Math.log(v / a[i - 1]) : null);
 const diff = a => a.map((v, i) => i && v != null && a[i - 1] != null ? v - a[i - 1] : null);
@@ -249,11 +293,13 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
   const ctx = marketDriversAsOf(S, dates, cutoffs, cfg);
   const allPrices = pairsOf(cfg).map(([b, q]) => ({ b, q, price: pairPrices(S, dates, b, q) }));
   const cotNow = Object.fromEntries(cfg.currencies.map(c => [c, cotAsOf(S.cot, c, T, cfg)]));
+  const tffNow = Object.fromEntries(cfg.currencies.map(c => [c, tffAsOf(S.cotTff, c, T, cfg)]));
   const fromMacro = instants[Math.max(0, last - cfg.macro.recentSessions)];
   const macroNow = Object.fromEntries(cfg.currencies.map(c => [c, macroContext(S.macro, c, fromMacro, T, cfg)]));
   const macroAlerts = Object.fromEntries(cfg.currencies.map(c => [c,
     macroEventReactions(macroNow[c], allPrices, dates, last, cfg, T, S.macroIntraday || [])]));
   const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T) : null;
+  const ME = monthEndFlow(S.series['ctx.SP500'] ? driverTimeline(S.series['ctx.SP500']) : null, dates, cutoffs, last, allPrices, cfg);
   const cards = [], signals = [];
   for (const [b, q] of pairsOf(cfg)) {
     const pair = b + q, method = chooseMethod(A, cfg, b, q, last);
@@ -273,13 +319,13 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
     const Dser = H._series?.D || []; delete H._series;
     const reg = method ? regimeOf(price, Dser, ctx, last, cfg, b, q) : null;
     const uor = U ? pairUor(cfg, price, method ? Dser : null, last, { b, q, ctx, cot: S.cot, instant: T }) : null;
-    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, macro: macroNow, macroAlerts, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
+    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, tff: tffNow, monthEnd: ME, macro: macroNow, macroAlerts, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
     card.banks = reportsForPair(S.reports || [], pair, dates[last]).map(br => { const d = divergences(br, cfg.horizons, H, cotNow[b], cotNow[q]); return { ...br, diverge: d.out, agree: d.agree }; });
     cards.push(card);
     for (const h of cfg.horizons) signals.push({ generated_at: now, model_version: cfg.version, signal_date: dates[last], method, pair, h, ...H[h],
       inputs: method ? { [b]: { v: A[method][b].v[last], obs: A[method][b].d[last], series: (method === 'ois' ? 'ois.' : 'y2.') + b }, [q]: { v: A[method][q].v[last], obs: A[method][q].d[last], series: (method === 'ois' ? 'ois.' : 'y2.') + q } } : null });
   }
-  return { asOf: dates[last], signalInstant: instants[last], cards, signals, cot: cotNow, macro: macroNow, dates, A, last, uor: U };
+  return { asOf: dates[last], signalInstant: instants[last], cards, signals, cot: cotNow, cot_tff: tffNow, month_end: ME, macro: macroNow, dates, A, last, uor: U };
 }
 /* ---------- moduli Unit-of-Risk (The Global Macro Edge) ---------- */
 export function cotRows(cot, ccy) { return cotIndex(cot)[ccy] || []; }
@@ -424,6 +470,6 @@ export function buildCard(o) {
   const chart = { dates: o.dates.slice(chartStart, chartEnd), price: o.price.slice(chartStart, chartEnd).map(v => v == null ? null : +v.toPrecision(6)), D: o.Dser.slice(chartStart, chartEnd).map(v => v == null ? null : round(v, 1)) };
   return { pair, base: b, quote: q, method, method_label: method === 'ois' ? 'OIS 6m forward' : method === 'proxy2y' ? 'Proxy rendimenti governativi a 2 anni' : null,
     horizons: H, divergent: !!(d1 && d2 && d1 !== d2), why, changed, supports, doubts, context, missing, events: evs, weaken, invalid, amt: a, amt_text: amtText,
-    driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, retail: rt, chart,
+    driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, cot_tff: o.tff ? { [b]: o.tff[b], [q]: o.tff[q] } : null, month_end: o.monthEnd && (b === 'USD' || q === 'USD') ? o.monthEnd : null, retail: rt, chart,
     macro_react: [...(o.macroAlerts?.[b] || []), ...(o.macroAlerts?.[q] || [])] };
 }

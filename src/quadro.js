@@ -56,9 +56,20 @@ export function conviction(card, h, cfg) {
   if (!mr && card.uor?.state?.state === 'trend' && Math.sign(card.uor.state.r20) === -dir) add(-1, 'prezzo in trend opposto', 'px');
   const sg = card.uor?.signals; if (sg?.disloc && best.strategy !== 'disloc') add(sg.disloc === dir ? 1 : -1, sg.disloc === dir ? 'prezzo staccato dai driver nel verso giusto' : 'prezzo staccato dai driver nel verso opposto', 'px');
   if (card.uor?.driver?.broken) add(-1, 'driver tassi scollegato', 'px');
+  // flussi di fine mese (solo coppie con USD): nel ramo prezzo e flussi
+  const me = card.month_end;
+  if (me?.active) { const usdSide = card.base === 'USD' ? dir : -dir; add(me.usd_dir === usdSide ? 1 : -1, me.usd_dir === usdSide ? 'ribilanciamento di fine mese a favore' : 'ribilanciamento di fine mese contro', 'px'); }
   // 3. posizionamento (COT): affollato dalla nostra parte = contro; spazio e flusso nuovo nel nostro verso = a favore
   const cb = card.cot?.[card.base], cq = card.cot?.[card.quote], pc = x => x?.percentile ?? null, chg = x => x?.net_pct_oi != null && x?.prev_net_pct_oi != null ? x.net_pct_oi - x.prev_net_pct_oi : null;
-  if (cb || cq) {
+  const tb = card.cot_tff?.[card.base], tq = card.cot_tff?.[card.quote];
+  if (tb && tq) {
+    // TFF: hedge fund (leveraged) = denaro veloce che può affollarsi; asset manager = denaro lento che sostiene i trend
+    const crowded = dir > 0 ? tb.lev_percentile >= 90 || tq.lev_percentile <= 10 : tq.lev_percentile >= 90 || tb.lev_percentile <= 10;
+    const lev = (tb.lev_chg4w ?? 0) - (tq.lev_chg4w ?? 0), am = (tb.am_chg4w ?? 0) - (tq.am_chg4w ?? 0), th = cu.tffNewFlow ?? 3;
+    if (crowded) add(-1, 'hedge fund già affollati nel nostro verso (TFF)', 'pos');
+    else if (lev * dir >= th) add(1, 'hedge fund che entrano nel nostro verso (TFF, 4 settimane)', 'pos');
+    else if (am * dir >= th) add(1, 'asset manager che comprano nel nostro verso (TFF, 4 settimane)', 'pos');
+  } else if (cb || cq) {
     const crowdedWith = (dir > 0 ? pc(cb) >= 90 || (pc(cq) != null && pc(cq) <= 10) : pc(cq) >= 90 || (pc(cb) != null && pc(cb) <= 10));
     const flow = (chg(cb) ?? 0) - (chg(cq) ?? 0);
     if (crowdedWith) add(-1, 'posizionamento già affollato nel nostro verso', 'pos');
@@ -90,6 +101,11 @@ export function warnings(card, h, dir, cfg) {
     const what = m.price_vs_news === 'cattiva_notizia_prezzo_buono' ? 'cattiva notizia, prezzo buono' : 'buona notizia, prezzo cattivo';
     const details = m.indicators.map(x => `${x.indicator} ${x.actual} contro ${x.consensus ?? 'n.d.'}${x.unit ? ' ' + x.unit : ''}${x.surprise_z != null ? ' (' + x.surprise_z + 'σ)' : ''}`).join(', ');
     W.push({ k: 'prezzo_vs_notizia', t: `${m.ccy} · ${what}. ${details}. ${m.reaction_window?.includes('minuti') ? `Nei ${m.reaction_window} dopo l’annuncio il paniere di ${m.reaction_pairs} coppie si è mosso di ${m.reaction_ru > 0 ? '+' : ''}${m.reaction_ru} range giornalieri (Dukascopy)` : `Tra i fixing del ${m.reaction_from} e del ${m.reaction_to} il paniere di ${m.reaction_pairs} coppie si è mosso di ${m.reaction_ru > 0 ? '+' : ''}${m.reaction_ru} range`}, ${withUs ? 'a favore della tesi' : 'contro la tesi'}.` });
+  }
+  const me = card.month_end;
+  if (me?.active) {
+    const usdSide = card.base === 'USD' ? dir : -dir;
+    W.push({ k: 'fine_mese', t: `Fine mese: l’S&P 500 ha fatto ${me.spx_mtd > 0 ? '+' : ''}${me.spx_mtd}% nel mese (${me.z > 0 ? '+' : ''}${me.z}σ). Nelle ultime ${me.sessions_left} sedute il ribilanciamento dei gestori tende a ${me.usd_dir > 0 ? 'comprare' : 'vendere'} dollari: in passato ${me.stats.hit}% dei casi, ${me.stats.avg_pct}% medio sul paniere USD (${me.stats.n} mesi). ${me.usd_dir === usdSide ? 'Va nel nostro verso.' : 'Va contro la tesi: valuta di aspettare l’inizio del mese.'}` });
   }
   const rt = card.retail, cb = card.cot?.[card.base], cq = card.cot?.[card.quote];
   if (rt?.long_pct != null && (cb || cq)) {

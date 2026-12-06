@@ -136,6 +136,17 @@ export function parseCftc(json, contracts, publish, overrides = {}) {
       d_long: toNum(r.change_in_noncomm_long_all), d_short: toNum(r.change_in_noncomm_short_all), market: r.market_and_exchange_names, source: 'CFTC Legacy Futures Only' };
   }).filter(Boolean);
 }
+/** CFTC TFF: leveraged funds (hedge fund/CTA) e asset manager, netti e in % dell'open interest. */
+export function parseTff(json, contracts, publish, overrides = {}) {
+  const byCode = Object.fromEntries(Object.entries(contracts).map(([c, k]) => [k, c]));
+  return (json || []).map(r => {
+    const ccy = byCode[r.cftc_contract_market_code]; if (!ccy) return null;
+    const d = String(r.report_date_as_yyyy_mm_dd).slice(0, 10), n = k => toNum(r[k]);
+    const oi = n('open_interest_all'), lev = n('lev_money_positions_long') - n('lev_money_positions_short'), am = n('asset_mgr_positions_long') - n('asset_mgr_positions_short');
+    if (!Number.isFinite(oi) || !oi || !Number.isFinite(lev) || !Number.isFinite(am)) return null;
+    return { ccy, report_date: d, available_at: overrides[d] || availableAt(d, publish), oi, lev_net: lev, am_net: am, lev_pct_oi: Math.round(lev / oi * 1e4) / 100, am_pct_oi: Math.round(am / oi * 1e4) / 100, source: 'CFTC TFF Futures Only' };
+  }).filter(Boolean);
+}
 export function parseForexFactory(json, fetchedAt) {
   const CC = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD'];
   return (json || []).filter(e => CC.includes(e.country)).map(e => {
@@ -151,8 +162,8 @@ export function parseMyfxbook(json, fetchedAt) {
 }
 
 /* ---------- download ---------- */
-export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = null, copperStart = null, dukaFetcher = null, env = process.env, log = console.log }) {
-  const out = { series: [], cot: [], events: [], retail: [], health: [] };
+export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = null, copperStart = null, tffStart = null, dukaFetcher = null, env = process.env, log = console.log }) {
+  const out = { series: [], cot: [], cotTff: [], events: [], retail: [], health: [] };
   const ok = (name, info) => out.health.push({ source: name, status: 'ok', ...info });
   const ko = (name, e, extra = {}) => { out.health.push({ source: name, status: 'errore', message: String(e.message || e).slice(0, 300), ...extra }); log('ERRORE', name, e.message); };
   const fetchedAt = new Date().toISOString();
@@ -236,6 +247,15 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = 
     out.cot = parseCftc(await http(url, { as: 'json' }), src.cot.contracts, src.cot.publish, src.cot.publishOverrides);
     ok('CFTC COT', { rows: out.cot.length, last: out.cot.at(-1)?.report_date });
   } catch (e) { ko('CFTC COT', e); }
+
+  // COT TFF: hedge fund (leveraged funds) e asset manager separati
+  if (src.cot.tff) try {
+    const codes = Object.values(src.cot.contracts).map(c => `'${c}'`).join(',');
+    const sel = 'report_date_as_yyyy_mm_dd,cftc_contract_market_code,open_interest_all,lev_money_positions_long,lev_money_positions_short,asset_mgr_positions_long,asset_mgr_positions_short';
+    const url = `https://publicreporting.cftc.gov/resource/${src.cot.tff.dataset}.json?$select=${sel}&$where=${encodeURIComponent(`cftc_contract_market_code in(${codes}) AND report_date_as_yyyy_mm_dd >= '${tffStart || start}'`)}&$order=report_date_as_yyyy_mm_dd&$limit=50000`;
+    out.cotTff = parseTff(await http(url, { as: 'json' }), src.cot.contracts, src.cot.publish, src.cot.publishOverrides);
+    ok('CFTC COT TFF', { rows: out.cotTff.length, last: out.cotTff.at(-1)?.report_date });
+  } catch (e) { ko('CFTC COT TFF', e, { fallback: 'COT Legacy' }); }
 
   // Calendario (consenso e precedente)
   for (const u of src.calendar.urls) {

@@ -10,6 +10,7 @@ import { computeAll, driverTimeline } from './engine.js';
 import { runBacktest } from './backtest.js';
 import { addDays, signalInstant } from './util.js';
 import { makeBriefings, recentJournal, saveEdition } from './briefing.js';
+import { updateIdeas, scorecard, ideaText } from './ideas.js';
 import { loadReports } from './reports.js';
 import { ratesPremium, mppNotes } from './mpp.js';
 import { priceLevels, eventScenarios, conviction, levelNotes } from './quadro.js';
@@ -62,11 +63,13 @@ export async function main() {
     const goldStart = gold?.meta.bcrpHistoryFrom && gold.obs.length ? addDays(gold.obs.at(-1).d, -30) : null;
     const copper = loadSeries('ctx.COPPER'), copperDuka = copper?.meta?.source?.startsWith('Dukascopy');
     const copperStart = copperDuka && copper.obs.length ? addDays(copper.obs.at(-1).d, -30) : src.history_start;
-    const got = await fetchAll(cfg, src, { start, yieldStarts, goldStart, copperStart, log });
+    const tffLast = loadRecords('cot_tff').map(r => r.report_date).sort().at(-1), tffStart = tffLast ? addDays(tffLast, -35) : src.history_start;
+    const got = await fetchAll(cfg, src, { start, yieldStarts, goldStart, copperStart, tffStart, log });
     health.merge = [];
     const received = new Date().toISOString();
     for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, s.id.startsWith('ctx.') ? received : now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }
     if (got.cot.length) mergeRecords('cot', got.cot, r => `${r.ccy}|${r.report_date}`);
+    if (got.cotTff?.length) mergeRecords('cot_tff', got.cotTff, r => `${r.ccy}|${r.report_date}`);
     if (got.events.length) {
       // il consenso visto prima dell'evento non viene sovrascritto da letture successive
       const prev = new Map(loadRecords('events').map(e => [e.id, e]));
@@ -82,7 +85,8 @@ export async function main() {
   const cot = loadRecords('cot').map(record => ({
     ...record, available_at: src.cot.publishOverrides[record.report_date] || record.available_at
   }));
-  const S = { series: {}, cot, events: loadRecords('events'), macro: loadRecords('macro'), macroIntraday: loadRecords('macro_intraday'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
+  const cotTff = loadRecords('cot_tff').map(record => ({ ...record, available_at: src.cot.publishOverrides[record.report_date] || record.available_at }));
+  const S = { series: {}, cot, cotTff, events: loadRecords('events'), macro: loadRecords('macro'), macroIntraday: loadRecords('macro_intraday'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
   health.reports = { count: REP.reports.length, banks: [...new Set(REP.reports.map(r => r.bank))], last: REP.reports.map(r => ({ bank: r.bank, series: r.series, date: r.date, url: r.url, retrieved_at: r.retrieved_at, ideas: (r.ideas || []).length })).slice(-12).reverse(), errors: REP.errors };
   for (const id of listSeries()) {
     const series = loadSeries(id);
@@ -157,6 +161,13 @@ export async function main() {
   const options = { day: R.asOf, now, model: cfg.version, horizons: cfg.horizons, finalize, macro: R.macro };
   let briefing = makeBriefings(R.cards, recentJournal(journalDir), options);
   if (briefing.edition && !saveEdition(journalDir, briefing.edition)) briefing = makeBriefings(R.cards, recentJournal(journalDir), options);
+  // registro delle idee: si aggiorna solo con il fixing ufficiale della sera (idempotente sullo stesso giorno)
+  const ideasPath = path.join(DATA(), 'ideas.json');
+  let ledger = readJson(ideasPath, { ideas: [] });
+  if (finalize) { ledger = updateIdeas(ledger, R.cards, cfg, { day: R.asOf, now, model: cfg.version }); writeJson(ideasPath, ledger); }
+  writeJson(path.join(OUT, 'ideas.json'), { updated_at: ledger.updated_at || null, as_of: R.asOf, official: finalize, rules: ledger.rules || null,
+    open: ledger.ideas.filter(x => x.status !== 'chiusa').map(x => ({ ...x, text: ideaText(x) })),
+    closed: ledger.ideas.filter(x => x.status === 'chiusa').slice(-300).reverse(), scorecard: scorecard(ledger.ideas) });
   // stato delle serie: obsolete, mancanti, proxy
   for (const c of cfg.currencies) for (const id of ['fx.' + c, 'y2.' + c, 'ois.' + c]) {
     if (id === 'fx.EUR') continue;
@@ -203,7 +214,7 @@ export async function main() {
     writeJson(path.join(OUT, 'changes.json'), ch);
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
-  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
+  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });

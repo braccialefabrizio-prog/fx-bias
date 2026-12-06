@@ -39,6 +39,7 @@ async function route(keepPosition = false) {
     let html;
     if (pairRoute) html = await viewPair(h, L, pairRoute[2]);
     else if (h === 'briefing') html = briefingPage(L);
+    else if (h === 'idee') html = await viewIdeas();
     else if (h === 'fonti') html = await viewSources();
     else if (h === 'banche') html = await viewBanks();
     else if (h === 'validazione') html = await viewBacktest(L);
@@ -106,6 +107,40 @@ function viewRanking(L) {
   </tbody></table></div></details></section>`;
 }
 
+/* ---------- registro idee ---------- */
+async function viewIdeas() {
+  let I; try { I = await get('data/ideas.json'); } catch { return '<section class="band"><h1>Idee</h1><p class="mut">Registro non ancora disponibile: si crea con il primo fixing ufficiale della sera.</p></section>'; }
+  const P = p => p.slice(0, 3) + '/' + p.slice(3), side = d => d > 0 ? '<b class="up">LONG</b>' : '<b class="dn">SHORT</b>';
+  const st = n => `<span class="stars">${'★'.repeat(n || 0)}<span class="off">${'★'.repeat(4 - (n || 0))}</span></span>`;
+  const R = v => v == null ? '–' : `<b class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${v > 0 ? '+' : ''}${v.toFixed(2)}R</b>`;
+  const card = x => { const c = x.card || {}; return `<article class="idea">
+    <header>${side(x.dir)} <a href="#${x.pair}">${P(x.pair)}</a> · ${x.h} sedute · ${st(c.stars)} <span class="mut small">${esc(x.label)} · segnale del ${dIt(x.signal_day)}</span></header>
+    <p class="th">${esc(c.thesis || '')}</p>
+    <dl class="kv">
+     ${c.priced ? `<dt>Già nel prezzo</dt><dd>${c.priced.map(esc).join('<br>')}</dd>` : ''}
+     ${c.catalyst ? `<dt>Catalizzatore</dt><dd>${esc(c.catalyst.ccy)} ${esc(c.catalyst.title)} · ${rome(c.catalyst.time_utc)}</dd>` : ''}
+     ${c.positioning ? `<dt>Posizionamento</dt><dd>${esc(c.positioning)}</dd>` : ''}
+     <dt>Livelli</dt><dd>${x.status === 'in attesa' ? 'ingresso al prossimo fixing' : `ingresso ${x.entry} (${dIt(x.entry_day)}) · invalidazione ${x.stop} · riferimento 2R ${x.target_2r}`}</dd>
+     <dt>Stato</dt><dd>${esc(x.status)}${x.status === 'aperta' ? ` · ${x.sessions}/${x.h} sedute · ora ${R(x.last_r)} (peggio ${R(x.mae_r)}, meglio ${R(x.mfe_r)})` : ''}${x.withdrawn_day ? ` · ritirata dalla griglia il ${dIt(x.withdrawn_day)}, resta valutata con le sue regole` : ''}</dd>
+    </dl>
+    ${(c.warnings || []).map(w => `<div class="warn">⚠ ${esc(w.t)}</div>`).join('')}
+    <details class="brief-details"><summary>Testo da copiare</summary><pre class="itxt">${esc(x.text || '')}</pre><button class="copy" data-copy="${esc(x.text || '')}">Copia</button></details>
+   </article>`; };
+  const S = I.scorecard || {}, row = g => `<tr><td>${esc(g.k)}</td><td class="n">${g.n}</td><td class="n">${g.hit}%</td><td class="n">${R(g.avg_r)}</td><td class="n">${R(g.total_r)}</td><td class="n">${g.stops}</td></tr>`;
+  const tbl = (title, gs) => gs?.length ? `<h3>${title}</h3><div class="scroll"><table><thead><tr><th></th><th class="n">Idee</th><th class="n">Positive</th><th class="n">Media</th><th class="n">Totale</th><th class="n">Stop</th></tr></thead><tbody>${gs.map(row).join('')}</tbody></table></div>` : '';
+  return `<section class="band">
+   <div class="head"><div><h1>Idee</h1><p>Ogni coppia che diventa operativa nel Quadro apre un’idea con regole fisse: ingresso al fixing successivo, invalidazione a ${I.rules?.stopRange ?? 1.5} range medi, uscita a fine orizzonte o all’invalidazione, costi inclusi. Il registro la valuta da solo in R, anche se la griglia la ritira: è il track record reale, fuori campione, del generatore.</p></div></div>
+   <h2>Aperte (${I.open.length})</h2>
+   ${I.open.length ? `<div class="ideas">${I.open.map(card).join('')}</div>` : '<p class="mut">Nessuna idea aperta.</p>'}
+   <h2>Pagella</h2>
+   ${S.all ? `<p>${S.all.n} idee chiuse · ${S.all.hit}% positive · media ${R(S.all.avg_r)} · totale ${R(S.all.total_r)} · ${S.all.stops} chiuse allo stop.</p>
+   ${tbl('Per stelle', S.by_stars)}${tbl('Per strategia', S.by_strategy)}${tbl('Per orizzonte', S.by_h)}${tbl('Per ramo della checklist', S.by_branch)}${tbl('Per avviso presente', S.by_warning)}
+   <p class="small mut">Servono almeno 30-50 idee per gruppo prima di trarre conclusioni: con pochi casi le differenze sono soprattutto rumore.</p>` : '<p class="mut">Ancora nessuna idea chiusa.</p>'}
+   <h2>Chiuse</h2>
+   ${I.closed.length ? `<div class="scroll"><table><thead><tr><th>Coppia</th><th>Verso</th><th>Orizz.</th><th>Strategia</th><th>Stelle</th><th>Ingresso</th><th>Uscita</th><th>Motivo</th><th class="n">Risultato</th></tr></thead><tbody>${I.closed.map(x => `<tr><td><a href="#${x.pair}">${P(x.pair)}</a></td><td>${side(x.dir)}</td><td>${x.h}</td><td>${esc(x.label)}</td><td>${st(x.card?.stars)}</td><td>${dIt(x.entry_day)} · ${x.entry}</td><td>${dIt(x.exit_day)} · ${x.exit}</td><td>${esc(x.exit_why)}</td><td class="n">${R(x.r)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Nessuna.</p>'}
+  </section>`;
+}
+
 /* ---------- scheda coppia ---------- */
 async function viewPair(p, L, focusH) {
   const c = await get(`data/pairs/${p}.json`), H = L.model.horizons;
@@ -135,6 +170,9 @@ async function viewPair(p, L, focusH) {
    ${scenBlock(c, H)}
    <div class="blk"><h2>Cosa invalida il driver</h2>${list(c.invalid, 'Nessun bias direzionale: niente da invalidare.')}</div>
    <div class="blk"><h2>Numeri del segnale</h2><div class="scroll"><table><thead><tr><th>Orizz.</th><th class="n">Diff. bp</th><th class="n">prima</th><th class="n">Δ bp</th><th class="n">dev. std.</th><th class="n">z</th><th class="n">Cambio</th></tr></thead><tbody>${H.map(h => { const x = c.horizons[h]; return `<tr><td>${h}s</td><td class="n">${sg(x.D, 1)}</td><td class="n">${sg(x.D_prev, 1)}</td><td class="n">${sg(x.delta, 1)}</td><td class="n">${x.sd ?? '–'}</td><td class="n">${sg(x.z, 2)}</td><td class="n">${sg(x.fx_move_pct, 2, '%')}</td></tr>`; }).join('')}</tbody></table></div><p class="mut small">Tassi osservati al ${dIt(c.rates_obs_date)} · metodo: ${esc(c.method_label || 'nessuno')}.</p></div>
+   ${c.cot_tff && Object.values(c.cot_tff).some(Boolean) ? `<div class="blk"><h2>COT TFF: hedge fund e asset manager</h2><div class="scroll"><table><thead><tr><th></th>${Object.keys(c.cot_tff).map(k => `<th class="n">${esc(k)}</th>`).join('')}</tr></thead><tbody>
+    ${[['Hedge fund netti (% OI)', x => x ? sg(x.lev_pct_oi, 1) + '%' : '–'], ['Percentile 3 anni', x => x ? x.lev_percentile : '–'], ['Variazione 4 sett. (pt)', x => x?.lev_chg4w != null ? sg(x.lev_chg4w, 1) : '–'], ['Asset manager netti (% OI)', x => x ? sg(x.am_pct_oi, 1) + '%' : '–'], ['Percentile 3 anni', x => x ? x.am_percentile : '–'], ['Variazione 4 sett. (pt)', x => x?.am_chg4w != null ? sg(x.am_chg4w, 1) : '–']].map(([l, f]) => `<tr><td>${l}</td>${Object.values(c.cot_tff).map(x => `<td class="n">${f(x)}</td>`).join('')}</tr>`).join('')}
+    </tbody></table></div><p class="small mut">Report del ${dIt(Object.values(c.cot_tff).find(Boolean)?.report_date)}. Gli hedge fund sono il denaro veloce che si affolla; gli asset manager quello lento che sostiene i trend.</p></div>` : ''}
    <div class="blk"><h2>COT non-commercial</h2>${cot.filter(Boolean).length ? `<div class="scroll"><table><thead><tr><th></th>${cot.map(x => `<th class="n">${esc(x?.ccy || '')}</th>`).join('')}</tr></thead><tbody>${[['Long', 'long'], ['Short', 'short'], ['Netto', 'net'], ['Netto % OI', 'net_pct_oi'], ['Δ long', 'd_long'], ['Δ short', 'd_short'], ['Percentile', 'percentile']].map(([l, k]) => `<tr><td>${l}</td>${cot.map(x => `<td class="n">${x?.[k] == null ? '–' : typeof x[k] === 'number' ? x[k].toLocaleString('it-IT') : esc(x[k])}</td>`).join('')}</tr>`).join('')}<tr><td>Report</td>${cot.map(x => `<td class="n">${x ? dIt(x.report_date) : '–'}</td>`).join('')}</tr><tr><td>Pubblicato</td>${cot.map(x => `<td class="n small">${x ? rome(x.available_at) : '–'}</td>`).join('')}</tr></tbody></table></div>${cot.filter(x => x?.proxy).map(x => `<p class="small mut">${esc(x.ccy)}: ${esc(x.proxy)}.</p>`).join('')}` : '<p class="mut">COT non disponibile.</p>'}</div>
    <div class="blk"><h2>Retail</h2>${c.retail ? `<dl class="kv"><dt>Long / short</dt><dd>${c.retail.long_pct}% / ${c.retail.short_pct}%</dd><dt>Fonte</dt><dd>${esc(c.retail.source)}</dd><dt>Orario</dt><dd>${rome(c.retail.time_utc)}${c.retail.time_note ? ` <span class="mut small">(${esc(c.retail.time_note)})</span>` : ''}</dd></dl><p class="mut small">Sbilanciamento letto come informazione sul campione del provider; la lettura contrarian si usa solo se migliora i risultati in <a href="#validazione">Validazione</a>.</p>` : '<p class="mut">Retail non disponibile: il bias dei tassi resta valido.</p>'}</div>
    <div class="blk"><h2>Regime</h2>${c.regime ? `<table><thead><tr><th>Driver</th><th class="n">ρ ${c.regime.window}s</th><th class="n">1ª metà</th><th class="n">2ª metà</th><th>Stabile</th></tr></thead><tbody>${c.regime.drivers.map(d => `<tr><td>${esc(d.label)}</td><td class="n">${d.r ?? '–'}</td><td class="n">${d.r_first ?? '–'}</td><td class="n">${d.r_second ?? '–'}</td><td>${d.stable ? '<span class="st-ok">sì</span>' : 'no'}</td></tr>`).join('')}</tbody></table>` : '<p class="mut">Non calcolabile.</p>'}</div>
@@ -300,6 +338,7 @@ function after(h, L) {
   on('#f-h', 'change', e => { state.h = e.target.value; save(); route(); });
   on('#f-dir', 'change', e => { state.dir = e.target.value; save(); route(); });
   on('#f-div', 'change', e => { state.div = e.target.checked; save(); route(); });
+  document.querySelectorAll('button.copy').forEach(b => b.addEventListener('click', () => { navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = 'Copiato'; }); }));
   on('#f-h0', 'change', e => { state.h = e.target.value; save(); route(); });
   on('#ctx', 'toggle', e => { state.ctx = e.target.open; save(); });
   on('#bt-pair', 'change', e => { state.btPair = e.target.value; route(); });

@@ -153,3 +153,22 @@ test('reazione intraday: cattiva notizia, prezzo buono a 30 minuti', () => {
   const r = macroReaction(m, [{ b: 'EUR', q: 'USD', price }], dates, 299, cfgD, null, { ...intra, pairs: [{ ...intra.pairs[0], ret_pct: 0.3 }] });
   assert.equal(r.reaction_window, '30 minuti'); assert.ok(r.reaction_ru > 0.25); assert.equal(r.price_vs_news, 'cattiva_notizia_prezzo_buono');
 });
+
+// ---- registro idee ----
+import { updateIdeas, scorecard, ideaText } from '../src/ideas.js';
+test('registro idee: ingresso al fixing successivo, stop, scadenza, pausa dopo lo stop', () => {
+  const dates = Array.from({ length: 300 }, (_, i) => new Date(Date.UTC(2025, 0, 1) + i * 864e5).toISOString().slice(0, 10));
+  const price = dates.map((_, i) => 1 + 0.002 * Math.sin(i * 1.7));
+  const op = { 5: { operativo: true, best: { strategy: 'disloc', dir: 1, label: 'Dislocazione', score: 45 } }, 20: { operativo: false } };
+  const card = (n, p) => ({ pair: 'EURUSD', base: 'EUR', quote: 'USD', strategy: op, quality: { 5: { stars: 2, branches: [{ label: 'Edge storico', v: 1 }], warnings: [] } }, chart: { dates: dates.slice(0, n), price: p.slice(0, n) } });
+  let L = updateIdeas({ ideas: [] }, [card(250, price)], cfgD, { day: dates[249], now: 'n0', model: 'm' });
+  assert.equal(L.ideas.length, 1); assert.equal(L.ideas[0].status, 'in attesa');
+  L = updateIdeas(L, [card(251, price)], cfgD, { day: dates[250], now: 'n1', model: 'm' });
+  assert.equal(L.ideas[0].status, 'aperta'); assert.equal(L.ideas[0].entry, price[250]);
+  const crash = price.map((v, i) => i >= 252 ? v * 0.97 : v);
+  L = updateIdeas(L, [card(253, crash)], cfgD, { day: dates[252], now: 'n2', model: 'm' });
+  const x = L.ideas.find(i => i.status === 'chiusa'); assert.equal(x.exit_why, 'stop'); assert.ok(x.r < -1);
+  assert.equal(L.ideas.filter(i => i.status !== 'chiusa').length, 0, 'nessuna nuova idea subito dopo lo stop');
+  const S = scorecard(L.ideas); assert.equal(S.all.n, 1); assert.equal(S.all.stops, 1);
+  assert.match(ideaText(x), /LONG EUR\/USD/);
+});
