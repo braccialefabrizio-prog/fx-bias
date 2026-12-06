@@ -198,8 +198,10 @@ function ols(y, X) {
 
 /** Driver della coppia (Fig. 8.9 di Donnelly, con i dati disponibili): differenziale tassi sempre; petrolio se c'è il CAD;
  *  S&P 500 se c'è JPY, AUD o NZD. Ritorna [{ name, s }] dove s è la serie allineata alle date. */
-export function pairDrivers(b, q, D, ctx) {
+export function pairDrivers(b, q, D, ctx, extra = false) {
   const out = [{ name: 'tassi', s: D }];
+  // S&P, petrolio e oro presi solo quando già pubblicati arrivano in ritardo rispetto al fixing: nel backtest peggiorano il segnale
+  if (!extra) return out;
   if ((b === 'CAD' || q === 'CAD') && ctx.oil) out.push({ name: 'petrolio', s: ctx.oil, log: true });
   if (['JPY', 'AUD', 'NZD'].some(c => c === b || c === q) && ctx.risk) out.push({ name: 'S&P 500', s: ctx.risk, log: true });
   if ((b === 'AUD' || q === 'AUD') && ctx.gold) out.push({ name: 'oro', s: ctx.gold, log: true });

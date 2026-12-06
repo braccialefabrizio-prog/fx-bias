@@ -119,3 +119,10 @@ test('reazione al dato: buona notizia, prezzo cattivo', () => {
   const r = macroReaction(m, [{ b: 'EUR', q: 'USD', price: p }], dates, 299, cfgD);
   assert.ok(r.reaction_ru < -0.5); assert.equal(r.price_vs_news, 'buona_notizia_prezzo_cattivo');
 });
+
+test('dislocazione: di default solo il differenziale tassi', async () => {
+  const { pairDrivers } = await import('../src/uor.js');
+  const ctx = { oil: [1], risk: [1], gold: [1] };
+  assert.deepEqual(pairDrivers('AUD', 'CAD', [1], ctx).map(d => d.name), ['tassi']);
+  assert.deepEqual(pairDrivers('AUD', 'CAD', [1], ctx, true).map(d => d.name), ['tassi', 'petrolio', 'S&P 500', 'oro']);
+});

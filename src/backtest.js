@@ -62,7 +62,7 @@ export function runBacktest(S, cfg) {
       const price = pairPrices(S, dates, b, q), regAt = new Map(), rA = A.proxy2y[b].v, rB = A.proxy2y[q].v;
       const methods = dates.map((_, k) => chooseMethod(A, cfg, b, q, k));
       const spreads = { proxy2y: rateDifferential(rA, rB), ois: rateDifferential(A.ois[b].v, A.ois[q].v) };
-      const drivers = Object.fromEntries(Object.entries(spreads).map(([method, spread]) => [method, pairDrivers(b, q, spread, ctx)]));
+      const drivers = Object.fromEntries(Object.entries(spreads).map(([method, spread]) => [method, pairDrivers(b, q, spread, ctx, cfg.uor.dislocExtraDrivers)]));
       const rk = i => { if (!regAt.has(i)) regAt.set(i, regimeKey(priceState(price, i, cfg), volState(price, i, cfg)) || 'n.d.'); return regAt.get(i); };
       const record = (strat, i, h, dir) => {
         const rb = riskUnit(price, i, h, cfg.uor.riskLookback); if (!rb) return false;
