@@ -83,15 +83,14 @@ export function rangeBreakout(price, i, cfg) {
 /** Regime globale di rischio (cap. 7): VIX, S&P 500 e correlazione AUDJPY–S&P. ctx: array allineati alle date. */
 export function riskRegime(ctx, audjpy, i, cfg) {
   const u = cfg.uor, vix = ctx.vix, spx = ctx.risk;
-  // FRED pubblica VIX e S&P il giorno dopo: si usa l'ultima chiusura nota entro 3 sedute
-  if (vix && spx) for (let k = 0; k < 3 && (vix[i] == null || spx[i] == null); k++) i--;
+  // Gli array contengono già l'ultimo valore disponibile entro il limite di età.
   if (!vix || !spx || vix[i] == null || spx[i] == null) return { state: null, note: 'VIX o S&P 500 non disponibili' };
   const vh = []; for (let k = Math.max(0, i - u.volPctWindow); k <= i; k++) if (vix[k] != null) vh.push(vix[k]);
   const vixPct = percentileRank(vh, vix[i]);
   let k20 = i - 20; while (k20 > 0 && vix[k20] == null) k20--;
   const vixChg = vix[k20] ? (vix[i] / vix[k20] - 1) * 100 : null;
   const spx20 = lr(spx, i, i - 20);
-  const a = [], b = []; for (let k = i - 19; k <= i; k++) { const x = lr(audjpy, k, k - 1), y = lr(spx, k, k - 1); if (x != null && y != null) { a.push(x); b.push(y); } }
+  const a = [], b = []; for (let k = i - 19; audjpy && k <= i; k++) { const x = lr(audjpy, k, k - 1), y = lr(spx, k, k - 1); if (x != null && y != null) { a.push(x); b.push(y); } }
   const c = a.length >= 12 ? corr(a, b) : null;
   let state = 'neutrale';
   if (vixPct >= u.riskOffVixPct || (vixChg != null && vixChg >= u.riskOffVixJump && spx20 != null && spx20 < 0)) state = 'risk-off';
@@ -203,6 +202,7 @@ export function pairDrivers(b, q, D, ctx) {
   const out = [{ name: 'tassi', s: D }];
   if ((b === 'CAD' || q === 'CAD') && ctx.oil) out.push({ name: 'petrolio', s: ctx.oil, log: true });
   if (['JPY', 'AUD', 'NZD'].some(c => c === b || c === q) && ctx.risk) out.push({ name: 'S&P 500', s: ctx.risk, log: true });
+  if ((b === 'AUD' || q === 'AUD') && ctx.gold) out.push({ name: 'oro', s: ctx.gold, log: true });
   return out;
 }
 
@@ -211,6 +211,9 @@ export function pairDrivers(b, q, D, ctx) {
  *  abbastanza (R² ≥ dislocMinR2) e i driver non tirano in versi opposti (niente venti contrari). */
 export function dislocation(price, drivers, i, cfg) {
   const u = cfg.uor, n = u.dislocDays, fitEnd = i - n, fitStart = fitEnd - u.dislocFit; if (fitStart < 2 || !drivers?.length || !drivers[0].s) return null;
+  const hasEndpoints = d => d.s[fitEnd] != null && d.s[i] != null && (!d.log || (d.s[fitEnd] > 0 && d.s[i] > 0));
+  if (!hasEndpoints(drivers[0])) return null;
+  drivers = drivers.filter(hasEndpoints);
   const chg = (d, k) => { const a = d.s[k], b = d.s[k - 1]; if (a == null || b == null) return null; return d.log ? (a > 0 && b > 0 ? Math.log(a / b) * 100 : null) : a - b; };
   const y = [], X = drivers.map(() => []);
   for (let k = fitStart + 1; k <= fitEnd; k++) {
@@ -219,7 +222,7 @@ export function dislocation(price, drivers, i, cfg) {
   }
   const m = ols(y, X); if (!m || m.r2 < u.dislocMinR2) return null;
   const actual = lr(price, i, fitEnd); if (actual == null) return null;
-  const contrib = drivers.map((d, j) => { let s = 0; for (let k = fitEnd + 1; k <= i; k++) { const v = chg(d, k); if (v != null) s += v; } return m.beta[j + 1] * s; });
+  const contrib = drivers.map((d, j) => m.beta[j + 1] * (d.log ? lr(d.s, i, fitEnd) : d.s[i] - d.s[fitEnd]));
   const implied = contrib.reduce((a, v) => a + v, 0), ru = riskUnit(price, i, n, u.riskLookback); if (!ru) return null;
   const z = (actual - implied) / ru;
   const big = contrib.filter(v => Math.abs(v) >= 0.25 * ru), conflict = big.some(v => Math.sign(v) !== Math.sign(big[0]));

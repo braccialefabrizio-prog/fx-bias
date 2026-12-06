@@ -47,7 +47,13 @@ export function mergeSeries(id, meta, obs, fetchedAt = new Date().toISOString())
 /** Valore noto all'istante t (ISO UTC): ultima osservazione disponibile, con la revisione vista entro t. */
 export function valueAt(o, t) {
   if (!o.rev?.length) return o.v;
-  let v = o.v; for (const r of o.rev) if (r.at <= t) v = r.v; return v;
+  const cutoff = Date.parse(t);
+  let latest = -Infinity, v = o.v;
+  for (const r of o.rev) {
+    const at = Date.parse(r.at);
+    if (at <= cutoff && at >= latest) { latest = at; v = r.v; }
+  }
+  return v;
 }
 
 /** Record generici (COT, eventi, retail, AMT): file unico per tipo, chiave univoca. */

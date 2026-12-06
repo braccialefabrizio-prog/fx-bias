@@ -111,3 +111,11 @@ npm run update    # percorso completo con download
 npm run offline   # ricalcolo senza download
 npm run demo      # dati SINTETICI in demo-data/ per provare la dashboard
 ```
+
+## Oro e reazione ai dati macro
+
+L’oro di Londra in USD per oncia troy proviene dalla serie BCRP `PD04704XD` (fonte Reuters). Il primo scarico richiede gli anni dal 2016 in JSON e usa il CSV ufficiale BCRP se un intervallo fallisce. In seguito il job rilegge gli ultimi 30 giorni. La pagina Fonti mostra l’ultima quotazione disponibile. Si può anche importare `GOLD` con il CSV commodities. L’oro entra nel regime di AUD e CHF e nella dislocazione delle coppie AUD.
+
+La dislocazione e il regime usano per ogni seduta l’ultimo valore noto all’ora del segnale. La sera il limite è alle 22 di Roma, nell’anteprima è l’ora del calcolo se precedente. S&P 500, WTI, rame, oro e VIX usano lo stesso allineamento, con revisioni ammesse dalla loro prima lettura e un’età massima configurabile di sette giorni di calendario. L’archivio iniziale FRED usa i ritardi registrati nelle serie. Per l’oro storico la data di prima pubblicazione viene stimata a fine giornata di Lima dopo tre giorni dal lunedì al venerdì, o alla prima lettura effettiva se già disponibile. Per le nuove quotazioni conta la prima lettura e per il CSV commodities l’ora di importazione.
+
+Il motore misura il movimento della valuta tra il fixing BCE prima dell’annuncio e il successivo, appena pubblicato, sulle coppie con quotazioni valide. La finestra può comprendere un fine settimana. Gli annunci simultanei della stessa valuta generano al massimo un avviso. Sorprese di tono opposto sopprimono l’avviso. Con tono concorde occorrono un movimento contrario di almeno mezzo range e una sorpresa di almeno una deviazione standard se calcolabile. Prima di sei osservazioni precedenti si usa il segno della sorpresa grezza.

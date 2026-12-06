@@ -112,6 +112,20 @@
       "verifica": "formato documentato"
     }
   },
+  "gold": {
+    "provider": "Banco Central de Reserva del Perú",
+    "series": "PD04704XD",
+    "label": "Oro di Londra, USD per oncia troy (fonte Reuters)",
+    "url": "https://estadisticas.bcrp.gob.pe/estadisticas/series/api/{series}/json/{from}/{to}",
+    "history_start": "2016-01-01",
+    "publish": {
+      "time": "23:59",
+      "tz": "America/Lima",
+      "weekdayOffset": 3
+    },
+    "attribution": "Fuente: BCRP",
+    "nota": "Nello storico BCRP manca l'ora di prima pubblicazione. Il modello stima tre giorni dal lunedì al venerdì, a fine giornata di Lima. Dal primo scarico completo registra quando ogni nuova quotazione arriva."
+  },
   "cot": {
     "provider": "CFTC",
     "dataset": "6dca-aqww",

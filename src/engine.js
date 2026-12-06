@@ -1,6 +1,6 @@
 // Motore: differenziali di tasso attesi, score di repricing, contesto (COT, retail, macro, regime) e scheda coppia.
 // Il segnale di base usa SOLO i tassi. COT, retail e macro spiegano o mettono in dubbio la tesi, senza pesi numerici.
-import { signalInstant, std, mean, corr, percentileRank, round, addDays } from './util.js';
+import { signalInstant, std, mean, corr, percentileRank, round, addDays, availableAt } from './util.js';
 import { valueAt } from './store.js';
 import { reportsForPair, divergences } from './reports.js';
 import { priceState, volState, currencyStrength, rangeBreakout, riskRegime, safeHavenTest, driverBreak, cotState, regimeKey, nettoNumber, riskUnit, roney, ratesShock, dislocation, pairDrivers, cotFollowDir } from './uor.js';
@@ -20,13 +20,41 @@ export function buildCalendar(S, cfg) {
 export function alignAsOf(series, dates, instants, maxStaleDays) {
   const out = new Array(dates.length).fill(null), meta = new Array(dates.length).fill(null);
   if (!series?.obs?.length) return { v: out, d: meta };
-  const obs = [...series.obs].sort((a, b) => a.avail.localeCompare(b.avail) || a.d.localeCompare(b.d));
+  const obs = series.obs.map(o => ({ o, at: Math.max(Date.parse(o.avail), Date.parse(o.d)) }))
+    .filter(row => Number.isFinite(row.at)).sort((a, b) => a.at - b.at || a.o.d.localeCompare(b.o.d));
   let j = -1, best = null;
   for (let i = 0; i < dates.length; i++) {
-    while (j + 1 < obs.length && obs[j + 1].avail <= instants[i]) { j++; if (!best || obs[j].d >= best.d) best = obs[j]; }
+    const cutoff = Date.parse(instants[i]);
+    while (j + 1 < obs.length && obs[j + 1].at <= cutoff) {
+      const { o } = obs[++j];
+      if (!best || o.d >= best.d) best = o;
+    }
     if (best && best.d >= addDays(dates[i], -maxStaleDays) && best.d <= dates[i]) { out[i] = valueAt(best, instants[i]); meta[i] = best.d; }
   }
   return { v: out, d: meta };
+}
+
+// Il primo scarico ricostruisce lo storico con i ritardi della fonte. Dai
+// successivi usiamo anche il primo avvistamento, già conservato da mergeSeries.
+export function driverTimeline(series) {
+  const firstFetch = series.obs.reduce((first, o) =>
+    o.fetched && (!first || o.fetched < first) ? o.fetched : first, null);
+  return series.obs.flatMap(o => {
+    let avail = o.avail || o.fetched;
+    const manual = series.meta?.imported && ['ctx.COPPER', 'ctx.GOLD'].includes(series.meta.id);
+    if (!series.meta?.bcrpHistoryFrom && o.fetched && (manual || o.fetched !== firstFetch) && Date.parse(o.fetched) > Date.parse(avail)) avail = o.fetched;
+    return avail && Number.isFinite(o.v) ? [{ ...o, avail }] : [];
+  });
+}
+
+export function marketDriversAsOf(S, dates, instants, cfg) {
+  const feeds = { risk: 'SP500', oil: 'DCOILWTICO', metals: 'COPPER', gold: 'GOLD', vix: 'VIXCLS' };
+  return Object.fromEntries(Object.entries(feeds).map(([key, id]) => {
+    const series = S.series['ctx.' + id];
+    if (!series) return [key, null];
+    const obs = driverTimeline(series);
+    return [key, alignAsOf({ obs }, dates, instants, cfg.regime.maxDriverAgeDays ?? 7).v];
+  }));
 }
 export function pairPrices(S, dates, b, q) {
   const get = c => { if (c === 'EUR') return null; const m = new Map((S.series['fx.' + c]?.obs || []).map(o => [o.d, o.v])); return m; };
@@ -35,10 +63,11 @@ export function pairPrices(S, dates, b, q) {
 }
 
 /* ---------- motore dei tassi ---------- */
-/** Differenziale in bp, variazione su h sedute, deviazione standard delle variazioni nelle `win` sedute precedenti, z. */
+export function rateDifferential(rA, rB) {
+  return rA.map((v, i) => v != null && rB[i] != null ? (v - rB[i]) * 100 : null);
+}
 export function rateSignal(rA, rB, h, cfg) {
-  const n = rA.length, D = new Array(n).fill(null), dl = new Array(n).fill(null), sd = new Array(n).fill(null), z = new Array(n).fill(null), st = new Array(n).fill('dati_insufficienti');
-  for (let i = 0; i < n; i++) if (rA[i] != null && rB[i] != null) D[i] = (rA[i] - rB[i]) * 100;
+  const n = rA.length, D = rateDifferential(rA, rB), dl = new Array(n).fill(null), sd = new Array(n).fill(null), z = new Array(n).fill(null), st = new Array(n).fill('dati_insufficienti');
   for (let i = h; i < n; i++) if (D[i] != null && D[i - h] != null) dl[i] = D[i] - D[i - h];
   for (let i = 0; i < n; i++) {
     if (dl[i] == null) continue;
@@ -105,9 +134,12 @@ export function retailAsOf(retail, pair, instant) {
 const POLARITY = s => /disoccup|unemploy|claims|sussidi/i.test(s) ? -1 : 1;
 export function macroContext(macro, ccy, fromInstant, instant, cfg) {
   const out = [];
-  const rel = macro.filter(m => m.ccy === ccy && m.time_utc <= instant && m.time_utc > fromInstant && m.actual != null);
+  const cutoff = Date.parse(instant), since = Date.parse(fromInstant);
+  const rel = macro.filter(m => m.ccy === ccy && Date.parse(m.time_utc) <= cutoff && Date.parse(m.time_utc) > since && m.actual != null);
   for (const m of rel) {
-    const hist = macro.filter(x => x.ccy === ccy && x.indicator === m.indicator && x.time_utc < m.time_utc && x.consensus != null && x.actual != null).slice(-cfg.macro.surpriseLookbackObs).map(x => x.actual - x.consensus);
+    const released = Date.parse(m.time_utc);
+    const hist = macro.filter(x => x.ccy === ccy && x.indicator === m.indicator && Date.parse(x.time_utc) < released && x.consensus != null && x.actual != null)
+      .sort((a, b) => Date.parse(a.time_utc) - Date.parse(b.time_utc)).slice(-cfg.macro.surpriseLookbackObs).map(x => x.actual - x.consensus);
     const surprise = m.consensus != null ? m.actual - m.consensus : null;
     const sd = hist.length >= 6 ? std(hist) : null;
     const zs = surprise != null && sd ? surprise / sd : null;
@@ -116,6 +148,54 @@ export function macroContext(macro, ccy, fromInstant, instant, cfg) {
       revision: m.previous != null && m.previous_revised != null && m.previous_revised !== m.previous ? round(m.previous_revised - m.previous, 3) : null });
   }
   return out;
+}
+
+const comparableSurprise = (m, cfg) => m.surprise_z == null
+  ? (m.hist_n ?? 0) < 6
+  : Math.abs(m.surprise_z) >= (cfg.macro.reactionMinZ ?? 1);
+
+/** Movimento del paniere fra i fixing che racchiudono l'annuncio, in unità di range giornaliero. */
+export function macroReaction(m, allPrices, dates, last, cfg, asOf = null) {
+  const fixT = d => availableAt(d, { time: '14:15', tz: 'Europe/Rome', dayOffset: 0 });
+  const release = Date.parse(m.time_utc), pending = { reaction_ru: null, price_vs_news: null };
+  let k0 = last;
+  while (k0 >= 0 && Date.parse(fixT(dates[k0])) > release) k0--;
+  if (!Number.isFinite(release) || k0 < 0 || k0 + 1 > last || Date.parse(fixT(dates[k0])) === release) return pending;
+  const published = availableAt(dates[k0 + 1], { time: '16:00', tz: 'Europe/Rome', dayOffset: 0 });
+  if (asOf && Date.parse(published) > Date.parse(asOf)) return pending;
+  const xs = [];
+  for (const p of allPrices) {
+    const sign = p.b === m.ccy ? 1 : p.q === m.ccy ? -1 : 0; if (!sign) continue;
+    const a = p.price[k0], b = p.price[k0 + 1], ru = riskUnit(p.price, k0, 1, cfg.uor?.riskLookback || 252);
+    if (a && b && ru) xs.push(Math.log(b / a) * 100 * sign / ru);
+  }
+  if (!xs.length) return { reaction_ru: null, price_vs_news: null };
+  const r = mean(xs), news = m.tone === 'hawkish' ? 1 : m.tone === 'dovish' ? -1 : 0, big = comparableSurprise(m, cfg);
+  const pv = news && big && Math.abs(r) >= (cfg.macro.reactionMinRange ?? 0.5) && Math.sign(r) === -news ? (news > 0 ? 'buona_notizia_prezzo_cattivo' : 'cattiva_notizia_prezzo_buono') : null;
+  return { reaction_ru: round(r, 2), reaction_from: dates[k0], reaction_to: dates[k0 + 1], reaction_pairs: xs.length, price_vs_news: pv };
+}
+
+export function macroEventReactions(releases, allPrices, dates, last, cfg, asOf) {
+  const groups = new Map(), alerts = [];
+  for (const release of releases) {
+    const instant = Date.parse(release.time_utc);
+    if (!Number.isFinite(instant)) continue;
+    const key = release.ccy + '|' + instant;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(release);
+  }
+  for (const group of groups.values()) {
+    const directional = group.filter(m => m.tone === 'hawkish' || m.tone === 'dovish');
+    const tones = new Set(directional.map(m => m.tone));
+    const lead = directional.find(m => comparableSurprise(m, cfg));
+    const news = tones.size === 1 && lead ? lead : { ...group[0], tone: null };
+    const { price_vs_news, ...move } = macroReaction(news, allPrices, dates, last, cfg, asOf);
+    for (const m of group) Object.assign(m, move);
+    if (!price_vs_news) continue;
+    const indicators = group.map(({ indicator, actual, consensus, surprise_z, unit }) => ({ indicator, actual, consensus, surprise_z, unit }));
+    alerts.push({ ccy: news.ccy, time_utc: news.time_utc, indicators, price_vs_news, ...move });
+  }
+  return alerts;
 }
 
 /* ---------- regime ---------- */
@@ -135,6 +215,7 @@ export function regimeOf(price, D, ctx, i, cfg, b, q) {
   if (ctx.risk) add('risk', 'Propensione al rischio (S&P 500)', lret(ctx.risk));
   if (ctx.oil && (['CAD', 'NOK'].includes(b) || ['CAD', 'NOK'].includes(q))) add('oil', 'Petrolio WTI', lret(ctx.oil));
   if (ctx.metals && (['AUD', 'NZD', 'CAD'].includes(b) || ['AUD', 'NZD', 'CAD'].includes(q))) add('metals', 'Metalli industriali (rame)', lret(ctx.metals));
+  if (ctx.gold && (['AUD', 'CHF'].includes(b) || ['AUD', 'CHF'].includes(q))) add('gold', 'Oro', lret(ctx.gold));
   const stable = drivers.filter(d => d.stable).sort((x, y) => Math.abs(y.r) - Math.abs(x.r));
   return { window: W, drivers, main: stable[0] || null };
 }
@@ -147,16 +228,16 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
   let last = dates.length - 1;
   while (last > 0 && dates[last] > nowDay) last--;
   const instants = dates.map(d => signalInstant(d, cfg));
-  const A = rateArrays(S, cfg, dates, instants);
-  // Il regime è descrittivo: serie allineate per data di osservazione (stesso giorno del fixing), solo fino all'ultima seduta.
-  const byDate = id => { const m = new Map((S.series[id]?.obs || []).map(o => [o.d, o.v])); return S.series[id] ? dates.map(d => m.get(d) ?? null) : null; };
-  const ctxA = byDate;
-  const ctx = { risk: ctxA('ctx.SP500'), oil: ctxA('ctx.DCOILWTICO'), metals: ctxA('ctx.COPPER'), vix: ctxA('ctx.VIXCLS') };
-  const allPrices = pairsOf(cfg).map(([b, q]) => ({ b, q, price: pairPrices(S, dates, b, q) }));
   const T = instants[last] < now ? instants[last] : now;
+  const cutoffs = instants.map(t => t < T ? t : T);
+  const A = rateArrays(S, cfg, dates, cutoffs);
+  const ctx = marketDriversAsOf(S, dates, cutoffs, cfg);
+  const allPrices = pairsOf(cfg).map(([b, q]) => ({ b, q, price: pairPrices(S, dates, b, q) }));
   const cotNow = Object.fromEntries(cfg.currencies.map(c => [c, cotAsOf(S.cot, c, T, cfg)]));
   const fromMacro = instants[Math.max(0, last - cfg.macro.recentSessions)];
   const macroNow = Object.fromEntries(cfg.currencies.map(c => [c, macroContext(S.macro, c, fromMacro, T, cfg)]));
+  const macroAlerts = Object.fromEntries(cfg.currencies.map(c => [c,
+    macroEventReactions(macroNow[c], allPrices, dates, last, cfg, T)]));
   const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T) : null;
   const cards = [], signals = [];
   for (const [b, q] of pairsOf(cfg)) {
@@ -175,10 +256,9 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
       if (h === cfg.horizons[0]) H._series = s;
     }
     const Dser = H._series?.D || []; delete H._series;
-    let reg = null, Draw = null;
-    if (method) { const pre = method === 'ois' ? 'ois.' : 'y2.', xa = byDate(pre + b) || [], xb = byDate(pre + q) || []; Draw = dates.map((_, i) => xa[i] != null && xb[i] != null ? (xa[i] - xb[i]) * 100 : null); reg = regimeOf(price, Draw, ctx, last, cfg, b, q); }
-    const uor = U ? pairUor(cfg, price, Draw, last, { b, q, ctx, cot: S.cot, instant: T }) : null;
-    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, macro: macroNow, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
+    const reg = method ? regimeOf(price, Dser, ctx, last, cfg, b, q) : null;
+    const uor = U ? pairUor(cfg, price, method ? Dser : null, last, { b, q, ctx, cot: S.cot, instant: T }) : null;
+    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, macro: macroNow, macroAlerts, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
     card.banks = reportsForPair(S.reports || [], pair, dates[last]).map(br => { const d = divergences(br, cfg.horizons, H, cotNow[b], cotNow[q]); return { ...br, diverge: d.out, agree: d.agree }; });
     cards.push(card);
     for (const h of cfg.horizons) signals.push({ generated_at: now, model_version: cfg.version, signal_date: dates[last], method, pair, h, ...H[h],
@@ -329,5 +409,6 @@ export function buildCard(o) {
   const chart = { dates: o.dates.slice(chartStart, chartEnd), price: o.price.slice(chartStart, chartEnd).map(v => v == null ? null : +v.toPrecision(6)), D: o.Dser.slice(chartStart, chartEnd).map(v => v == null ? null : round(v, 1)) };
   return { pair, base: b, quote: q, method, method_label: method === 'ois' ? 'OIS 6m forward' : method === 'proxy2y' ? 'Proxy rendimenti governativi a 2 anni' : null,
     horizons: H, divergent: !!(d1 && d2 && d1 !== d2), why, changed, supports, doubts, context, missing, events: evs, weaken, invalid, amt: a, amt_text: amtText,
-    driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, retail: rt, chart };
+    driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, retail: rt, chart,
+    macro_react: [...(o.macroAlerts?.[b] || []), ...(o.macroAlerts?.[q] || [])] };
 }

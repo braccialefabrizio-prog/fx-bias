@@ -1,7 +1,7 @@
 // Validazione walk-forward: il segnale di ogni data usa solo dati disponibili a quell'istante (z calcolato sulle 252 sedute precedenti).
 // Esito: variazione del cambio dalla prima quotazione dopo il segnale (fixing BCE della seduta successiva) a h sedute dopo.
 // Esiti non sovrapposti: si valuta un segnale ogni h sedute. Le soglie sono fisse (nessuna calibrazione sugli stessi esiti).
-import { pairsOf, rateSignal, rateArrays, buildCalendar, pairPrices, cotAsOf, retailAsOf, macroContext, cotIndex } from './engine.js';
+import { pairsOf, rateSignal, rateArrays, rateDifferential, chooseMethod, marketDriversAsOf, buildCalendar, pairPrices, cotAsOf, retailAsOf, macroContext, cotIndex } from './engine.js';
 import { signalInstant, round, mean } from './util.js';
 import { nettoNumber, riskUnit, priceState, volState, regimeKey, scoreFromNetto, flowsSignal, meanRevSignal, ratesShock, dislocation, pairDrivers, cotFollowDir, tradeCostPct } from './uor.js';
 
@@ -57,11 +57,12 @@ export function runBacktest(S, cfg) {
   // Flussi, ritorno alla media e COT: un segnale ogni h sedute. Shock dei tassi e dislocazione sono eventi: si valutano ogni seduta
   // e si tiene il primo segnale, poi si salta fino all'uscita (operazioni non sovrapposte).
   if (cfg.uor) {
-    const byDate = id => { const m = new Map((S.series[id]?.obs || []).map(o => [o.d, o.v])); return S.series[id] ? dates.map(d => m.get(d) ?? null) : null; };
-    const ctx = { risk: byDate('ctx.SP500'), oil: byDate('ctx.DCOILWTICO') }, CI = cotIndex(S.cot);
+    const ctx = marketDriversAsOf(S, dates, instants, cfg), CI = cotIndex(S.cot);
     for (const [b, q] of pairsOf(cfg)) {
       const price = pairPrices(S, dates, b, q), regAt = new Map(), rA = A.proxy2y[b].v, rB = A.proxy2y[q].v;
-      const D = dates.map((_, k) => rA[k] != null && rB[k] != null ? (rA[k] - rB[k]) * 100 : null), drivers = pairDrivers(b, q, D, ctx);
+      const methods = dates.map((_, k) => chooseMethod(A, cfg, b, q, k));
+      const spreads = { proxy2y: rateDifferential(rA, rB), ois: rateDifferential(A.ois[b].v, A.ois[q].v) };
+      const drivers = Object.fromEntries(Object.entries(spreads).map(([method, spread]) => [method, pairDrivers(b, q, spread, ctx)]));
       const rk = i => { if (!regAt.has(i)) regAt.set(i, regimeKey(priceState(price, i, cfg), volState(price, i, cfg)) || 'n.d.'); return regAt.get(i); };
       const record = (strat, i, h, dir) => {
         const rb = riskUnit(price, i, h, cfg.uor.riskLookback); if (!rb) return false;
@@ -75,12 +76,14 @@ export function runBacktest(S, cfg) {
       for (const h of cfg.horizons) {
         for (let i = startIdx; i + 1 + h < dates.length; i += h) {
           if (!price[i + 1] || !price[i + 1 + h]) continue;
-          for (const [strat, dir] of [['flussi', flowsSignal(price, i, cfg)], ['media', meanRevSignal(price, i, h, cfg, D)], ['cot', cotFollowDir(CI[b] || [], CI[q] || [], instants[i], cfg)]]) if (dir) record(strat, i, h, dir);
+          for (const [strat, dir] of [['flussi', flowsSignal(price, i, cfg)], ['media', meanRevSignal(price, i, h, cfg, spreads[methods[i]])], ['cot', cotFollowDir(CI[b] || [], CI[q] || [], instants[i], cfg)]]) if (dir) record(strat, i, h, dir);
         }
         for (const strat of ['shock', 'disloc']) {
           for (let i = startIdx; i + 1 + h < dates.length; i++) {
             if (!price[i + 1] || !price[i + 1 + h]) continue;
-            const dir = strat === 'shock' ? ratesShock(price, D, i, cfg) : (dislocation(price, drivers, i, cfg)?.dir || 0);
+            const method = methods[i];
+            if (!method) continue;
+            const dir = strat === 'shock' ? ratesShock(price, spreads[method], i, cfg) : (dislocation(price, drivers[method], i, cfg)?.dir || 0);
             if (dir && record(strat, i, h, dir)) i += h; // salta fino all'uscita
           }
         }
@@ -93,7 +96,7 @@ export function runBacktest(S, cfg) {
   const grid = [...cells].map(([k, a]) => { const [method, pair, h, regime] = k.split('|'); const nn = mean(a.map(x => clip(x.nn))), op = mean(a.map(x => clip(x.opp))), edge = nn - op;
     return { method, pair, h: +h, regime, n: a.length, netto_avg: round(nn, 3), netto_opposite: round(op, 3), edge: round(edge, 3), hit_rate: round(a.filter(x => x.hit).length / a.length * 100, 1), score: a.length >= (cfg.uor?.gridMinSignals ?? 12) ? scoreFromNetto(edge) : null }; });
   return { generated_at: new Date().toISOString(), model_version: cfg.version, grid, period: { from: dates[startIdx] || null, to: dates.at(-1) || null },
-    notes: ['Esiti non sovrapposti: un segnale ogni h sedute per coppia.', 'Entrata al fixing BCE della seduta successiva al segnale; uscita h sedute dopo.', 'Soglie e finestra fisse da config/model.json: nessuna calibrazione sugli esiti valutati.', 'Storico iniziale scaricato oggi: per le serie senza archivio delle revisioni si assume che il valore pubblicato coincida con quello attuale.', cfg.costs ? 'La griglia sottrae al segnale spread e swap stimati, poi lo confronta con la direzione opposta a costi zero. Hit rate e movimento medio misurano il cambio prima dei costi.' : 'Spread e swap esclusi dai calcoli.', 'Griglia Unit-of-Risk: Netto Number realizzato per segnale direzionale = rendimento / ((escursione contraria + range medio su h sedute) / 2), raggruppato per coppia, orizzonte e regime al momento del segnale (trend/range/misto × volatilità). Valori limitati a [-3, 5] nella media. Edge = Netto medio del segnale meno Netto medio della direzione opposta sugli stessi periodi (zero = nessuna abilità). Score 1-100 = scala del libro applicata all’edge (0-25 edge negativo, 26-50 edge fino a 0,5, 51-75 fino a 1,5, oltre 75 sopra 1,5), solo con almeno ' + (cfg.uor?.gridMinSignals ?? 12) + ' segnali.'],
+    notes: ['Esiti non sovrapposti: un segnale ogni h sedute per coppia.', 'Entrata al fixing BCE della seduta successiva al segnale; uscita h sedute dopo.', 'Soglie e finestra fisse da config/model.json: nessuna calibrazione sugli esiti valutati.', 'I driver usano solo dati e revisioni disponibili entro il segnale. Per lo storico iniziale FRED si usano i ritardi delle serie. Per l’oro BCRP la prima pubblicazione storica è stimata dopo tre giorni feriali. Le osservazioni nuove conservano il primo avvistamento.', 'Per lo storico iniziale senza archivio delle revisioni si assume che il primo valore coincida con la versione scaricata.', cfg.costs ? 'La griglia sottrae al segnale spread e swap stimati, poi lo confronta con la direzione opposta a costi zero. Hit rate e movimento medio misurano il cambio prima dei costi.' : 'Spread e swap esclusi dai calcoli.', 'Griglia Unit-of-Risk: Netto Number realizzato per segnale direzionale = rendimento / ((escursione contraria + range medio su h sedute) / 2), raggruppato per coppia, orizzonte e regime al momento del segnale (trend/range/misto × volatilità). Valori limitati a [-3, 5] nella media. Edge = Netto medio del segnale meno Netto medio della direzione opposta sugli stessi periodi (zero = nessuna abilità). Score 1-100 = scala del libro applicata all’edge (0-25 edge negativo, 26-50 edge fino a 0,5, 51-75 fino a 1,5, oltre 75 sopra 1,5), solo con almeno ' + (cfg.uor?.gridMinSignals ?? 12) + ' segnali.'],
     aggregate: agg, detail: res };
 }
 function metrics(arr) {

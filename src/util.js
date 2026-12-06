@@ -23,7 +23,12 @@ export const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.s
 /** Momento in cui un'osservazione del giorno `obsDate` diventa disponibile. */
 export function availableAt(obsDate, publish) {
   if (!publish) return zonedToUtc(obsDate, '23:59', 'UTC');
-  return zonedToUtc(addDays(obsDate, publish.dayOffset || 0), publish.time, publish.tz);
+  let day = addDays(obsDate, publish.dayOffset || 0);
+  for (let remaining = publish.weekdayOffset || 0; remaining > 0;) {
+    day = addDays(day, 1);
+    if (![0, 6].includes(new Date(day + 'T12:00:00Z').getUTCDay())) remaining--;
+  }
+  return zonedToUtc(day, publish.time, publish.tz);
 }
 
 /** Istante del segnale per una data di seduta (ora fissa Europe/Rome). */

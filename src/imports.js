@@ -38,7 +38,7 @@ function apply(type, rows, now) {
       mergeSeries(`oisavg.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Tasso medio atteso prossimi 6 mesi ${c}` }, rs.filter(r => r.ois_avg6m_pct !== '').map(r => ({ d: r.date, v: +r.ois_avg6m_pct, avail: av(r) })), now);
     }
   } else if (type === 'commodities') {
-    for (const [s, rs] of Object.entries(by('series'))) mergeSeries(`ctx.${s}`, { source: 'import CSV: ' + rs.at(-1).source, unit: rs.at(-1).unit, desc: s, imported: true }, rs.map(r => ({ d: r.date, v: +r.value, avail: end(r.date) })), now);
+    for (const [s, rs] of Object.entries(by('series'))) mergeSeries(`ctx.${s}`, { source: 'import CSV: ' + rs.at(-1).source, unit: rs.at(-1).unit, desc: s, imported: true }, rs.map(r => ({ d: r.date, v: +r.value, avail: now })), now);
   } else if (type === 'macro_releases') {
     mergeRecords('macro', rows.map(r => ({ ccy: r.currency, indicator: r.indicator, period: r.period, time_utc: r.release_time_utc, consensus: r.consensus === '' ? null : +r.consensus, actual: +r.actual, previous: r.previous === '' ? null : +r.previous, previous_revised: r.previous_revised === '' ? null : +r.previous_revised, unit: r.unit, consensus_source: r.consensus_source || null, source: r.source || 'import CSV', imported_at: now })), r => `${r.ccy}|${r.indicator}|${r.period}`);
   } else if (type === 'retail') {

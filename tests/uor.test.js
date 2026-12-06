@@ -103,3 +103,19 @@ test('stelle: massimo 4, avviso compra la voce vendi il fatto', () => {
   assert.equal(q.stars, 4); assert.equal(q.level, 'alta');
   assert.ok(q.warnings.some(w => w.k === 'voce_fatto'));
 });
+
+// ---- oro BCRP e reazione ai dati ----
+import { parseBcrp } from '../src/sources.js';
+import { macroReaction } from '../src/engine.js';
+test('BCRP: mesi spagnoli, n.d. scartati, corpo testuale', () => {
+  const body = JSON.stringify({ config: {}, periods: [{ name: '01.Dic.26', values: ['3650.1'] }, { name: '02.Dic.26', values: ['3658.29'] }, { name: '03.Dic.26', values: ['n.d.'] }, { name: '15.Ago.16', values: ['1340.5'] }] });
+  assert.deepEqual(parseBcrp(body), [{ d: '2026-12-01', v: 3650.1 }, { d: '2026-12-02', v: 3658.29 }, { d: '2016-08-15', v: 1340.5 }]);
+});
+test('reazione al dato: buona notizia, prezzo cattivo', () => {
+  const dates = [], p = [];
+  for (let i = 0; i < 300; i++) { const d = new Date(Date.UTC(2025, 0, 1) + i * 864e5).toISOString().slice(0, 10); dates.push(d); p.push(1 + 0.002 * Math.sin(i)); }
+  p[299] = p[298] * 0.99; // USD (quote) sale ⇒ EUR scende; il dato è EUR
+  const m = { ccy: 'EUR', tone: 'hawkish', surprise_z: 1.5, time_utc: dates[298] + 'T15:00:00Z' };
+  const r = macroReaction(m, [{ b: 'EUR', q: 'USD', price: p }], dates, 299, cfgD);
+  assert.ok(r.reaction_ru < -0.5); assert.equal(r.price_vs_news, 'buona_notizia_prezzo_cattivo');
+});

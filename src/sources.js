@@ -3,11 +3,11 @@ import { boeYields, snbYields } from './sovereign-yields.js';
 import { availableAt, parseCsv, csvObjects, toNum, addDays } from './util.js';
 
 const UA = { 'User-Agent': 'fx-bias/1.0 (+github actions; uso personale di ricerca)', Accept: '*/*' };
-export async function http(url, { as = 'text', headers = {}, tries = 2 } = {}) {
+export async function http(url, { as = 'text', headers = {}, tries = 2, timeoutMs = 60000 } = {}) {
   let err;
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, { headers: { ...UA, ...headers }, signal: AbortSignal.timeout(60000) });
+      const r = await fetch(url, { headers: { ...UA, ...headers }, signal: AbortSignal.timeout(timeoutMs) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return as === 'json' ? await r.json() : as === 'buf' ? Buffer.from(await r.arrayBuffer()) : await r.text();
     } catch (e) { err = e; await new Promise(r => setTimeout(r, 1500 * (i + 1))); }
@@ -26,6 +26,56 @@ export function parseEcbCsv(text) {
 export function parseFredCsv(text, id) {
   const rows = csvObjects(text); const dk = rows.length && ('observation_date' in rows[0] ? 'observation_date' : 'DATE');
   return rows.map(r => ({ d: r[dk], v: toNum(r[id]) }));
+}
+/** BCRP: { periods: [{ name: '02.Dic.26', values: ['3658.29'] }] }. Valori 'n.d.' = mancanti. Il server può dichiarare HTML anche per un JSON valido. */
+const MES = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12 };
+export function parseBcrp(body) {
+  const j = typeof body === 'string' ? JSON.parse(body.replace(/^\uFEFF/, '').trim()) : body;
+  if (!Array.isArray(j?.periods)) throw new Error('BCRP: risposta priva di periodi');
+  return j.periods.map(p => {
+    const m = String(p.name).trim().match(/^(\d{1,2})\.([A-Za-z]{3})\.(\d{2,4})$/), mo = m && MES[m[2].toLowerCase()];
+    if (!mo) return null;
+    const yy = Number(m[3]), y = m[3].length === 2 ? yy + (yy >= 97 ? 1900 : 2000) : yy;
+    const v = toNum(p.values?.[0]);
+    return { d: `${y}-${String(mo).padStart(2, '0')}-${m[1].padStart(2, '0')}`, v: v > 0 ? v : null };
+  }).filter(r => r && r.v != null);
+}
+export function parseBcrpCsv(body) {
+  const text = body.replace(/^\uFEFF/, '').replace(/<br\s*\/?>/gi, '\n');
+  if (/<[!a-z]/i.test(text)) throw new Error('BCRP: pagina HTML al posto del CSV');
+  const [header, ...data] = parseCsv(text, ',');
+  if (!/oro.*londres/i.test(header?.[1] || '')) throw new Error('BCRP: intestazione oro assente');
+  return parseBcrp({ periods: data.map(([name, value]) => ({ name, values: [value] })) });
+}
+export async function fetchGold(g, from, today, read = http) {
+  const rows = new Map(), bootstrap = !from, first = from || g.history_start, ranges = [];
+  for (let start = first; start <= today;) {
+    const yearEnd = start.slice(0, 4) + '-12-31', end = yearEnd < today ? yearEnd : today;
+    ranges.push([start, end]);
+    start = addDays(end, 1);
+  }
+  const url = (start, end, format) => g.url.replace('/json/', '/' + format + '/').replace('{series}', g.series).replace('{from}', start).replace('{to}', end);
+  const collect = (data, start, end) => {
+    const chunk = data.filter(r => r.d >= start && r.d <= end);
+    if (!chunk.length && end >= addDays(start, 14)) throw new Error('BCRP senza quotazioni dal ' + start + ' al ' + end);
+    for (const r of chunk) rows.set(r.d, r);
+  };
+  let format = 'JSON';
+  try {
+    for (const [start, end] of ranges) collect(parseBcrp(await read(url(start, end, 'json'), { timeoutMs: 20000 })), start, end);
+  } catch {
+    // Il CSV ufficiale BCRP può coprire lo storico anche quando una risposta JSON manca.
+    const data = parseBcrpCsv(await read(url(first, today, 'csv'), { timeoutMs: 20000 }));
+    for (const [start, end] of ranges) collect(data, start, end);
+    format = 'CSV BCRP';
+  }
+  if (!rows.size) throw new Error('BCRP: nessuna quotazione numerica');
+  const seen = new Date().toISOString();
+  const obs = [...rows.values()].sort((a, b) => a.d.localeCompare(b.d)).map(r => {
+    const estimate = bootstrap ? availableAt(r.d, g.publish) : seen;
+    return { ...r, avail: estimate < seen ? estimate : seen };
+  });
+  return { id: 'ctx.GOLD', meta: { source: `${g.provider} – ${g.label}`, unit: 'USD/oncia', desc: 'Oro (Londra, USD)', attribution: g.attribution, bcrpHistoryFrom: g.history_start, format }, obs };
 }
 export function parseFredApi(json) { return (json.observations || []).map(o => ({ d: o.date, v: toNum(o.value) })); }
 export function parseBoc(json, id) { return (json.observations || []).map(o => ({ d: o.d, v: toNum(o[id]?.v) })); }
@@ -100,7 +150,7 @@ export function parseMyfxbook(json, fetchedAt) {
 }
 
 /* ---------- download ---------- */
-export async function fetchAll(cfg, src, { start, yieldStarts = {}, env = process.env, log = console.log }) {
+export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = null, env = process.env, log = console.log }) {
   const out = { series: [], cot: [], events: [], retail: [], health: [] };
   const ok = (name, info) => out.health.push({ source: name, status: 'ok', ...info });
   const ko = (name, e, extra = {}) => { out.health.push({ source: name, status: 'errore', message: String(e.message || e).slice(0, 300), ...extra }); log('ERRORE', name, e.message); };
@@ -155,6 +205,15 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, env = proces
   for (const id of Object.keys(src.fred_context)) {
     try { const rows = (await fred(id, start, env)).filter(r => r.d >= start); out.series.push({ id: `ctx.${id}`, meta: { source: 'FRED', unit: src.fred_context[id].unit, desc: id }, obs: withAvail(rows, { time: '09:00', tz: 'America/New_York', dayOffset: 1 }) }); ok('FRED ' + id, { rows: rows.length, last: rows.at(-1)?.d }); }
     catch (e) { ko('FRED ' + id, e); }
+  }
+
+  // Oro (BCRP), a blocchi annuali: una richiesta unica sull'intero storico non restituisce JSON utilizzabile
+  if (src.gold) {
+    try {
+      const gold = await fetchGold(src.gold, goldStart, fetchedAt.slice(0, 10));
+      out.series.push(gold);
+      ok('BCRP oro', { rows: gold.obs.length, last: gold.obs.at(-1).d, message: gold.meta.format + '. ' + src.gold.nota });
+    } catch (e) { ko('BCRP oro', e, { fallback: 'import CSV commodities (GOLD)' }); }
   }
 
   // COT CFTC Legacy Futures Only, non-commercial

@@ -85,6 +85,12 @@ export function warnings(card, h, dir, cfg) {
     if (p?.prob_mercato_prossima != null && p.prob_mercato_prossima >= 80 && side > 0 && f20 != null && f20 * dir >= 1)
       W.push({ k: 'voce_fatto', t: `Compra la voce, vendi il fatto: la prossima mossa ${p.readings?.[0]?.cb || ccy} è prezzata al ${p.prob_mercato_prossima}% e il cambio ha già fatto ${Math.abs(f20).toFixed(1)} range in 20 sedute nel nostro verso. Se la mossa arriva come atteso, la valuta può scendere.` });
   }
+  for (const m of card.macro_react || []) {
+    const side = m.ccy === card.base ? dir : -dir, withUs = Math.sign(m.reaction_ru) === side;
+    const what = m.price_vs_news === 'cattiva_notizia_prezzo_buono' ? 'cattiva notizia, prezzo buono' : 'buona notizia, prezzo cattivo';
+    const details = m.indicators.map(x => `${x.indicator} ${x.actual} contro ${x.consensus ?? 'n.d.'}${x.unit ? ' ' + x.unit : ''}${x.surprise_z != null ? ' (' + x.surprise_z + 'σ)' : ''}`).join(', ');
+    W.push({ k: 'prezzo_vs_notizia', t: `${m.ccy} · ${what}. ${details}. Tra i fixing del ${m.reaction_from} e del ${m.reaction_to} il paniere di ${m.reaction_pairs} coppie si è mosso di ${m.reaction_ru > 0 ? '+' : ''}${m.reaction_ru} range, ${withUs ? 'a favore della tesi' : 'contro la tesi'}.` });
+  }
   const rt = card.retail, cb = card.cot?.[card.base], cq = card.cot?.[card.quote];
   if (rt?.long_pct != null && (cb || cq)) {
     const retailDir = rt.long_pct >= (cfg.retail?.imbalancePct ?? 65) ? 1 : 100 - rt.long_pct >= (cfg.retail?.imbalancePct ?? 65) ? -1 : 0;

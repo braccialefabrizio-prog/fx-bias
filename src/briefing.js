@@ -101,8 +101,20 @@ function marketContext(c, h, macro) {
     const date = a.report_date.split('-').reverse().join('/');
     parts.push(`Nel COT del ${date} la posizione netta degli speculatori è variata di ${change(a)} punti di open interest per ${c.base} e di ${change(b)} per ${c.quote}.${a.proxy || b.proxy ? ' Almeno una valuta usa una proxy COT.' : ''}`);
   }
-  const last = [...(macro?.[c.base] || []), ...(macro?.[c.quote] || [])].filter(v => Number.isFinite(v.actual) && Number.isFinite(v.consensus)).sort((a,b) => b.time_utc.localeCompare(a.time_utc))[0];
-  if (last) parts.push(`L’ultimo dato macro disponibile con consenso è ${last.ccy} ${last.indicator} del ${last.time_utc.slice(0,10).split('-').reverse().join('/')}. Effettivo ${number(last.actual)}${last.unit ? ' ' + last.unit : ''}, consenso ${number(last.consensus)}${last.unit ? ' ' + last.unit : ''}.`);
+  const releases = [...(macro?.[c.base] || []), ...(macro?.[c.quote] || [])]
+    .filter(v => Number.isFinite(v.actual) && Number.isFinite(v.consensus))
+    .sort((a,b) => Date.parse(b.time_utc) - Date.parse(a.time_utc));
+  if (releases.length) {
+    const latest = releases[0], at = Date.parse(latest.time_utc);
+    const simultaneous = releases.filter(r => Date.parse(r.time_utc) === at);
+    for (const ccy of [c.base, c.quote]) {
+      const local = simultaneous.filter(r => r.ccy === ccy);
+      if (!local.length) continue;
+      const details = local.map(r => `${r.indicator} ${number(r.actual)} contro ${number(r.consensus)} atteso${r.unit ? ' (' + r.unit + ')' : ''}`);
+      const mixed = local.some(r => r.tone === 'hawkish') && local.some(r => r.tone === 'dovish');
+      parts.push(`Dati ${ccy} del ${latest.time_utc.slice(0, 10).split('-').reverse().join('/')}. ${details.join(', ')}.${mixed ? ' Le sorprese hanno segno opposto.' : ''}`);
+    }
+  }
   return parts;
 }
 

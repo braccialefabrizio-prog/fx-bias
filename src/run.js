@@ -5,7 +5,7 @@ import { ROOT, DATA, readJson, writeJson, mergeSeries, mergeRecords, loadSeries,
 import { fetchAll, http } from './sources.js';
 import { fetchBankViews, loadBankViews, loadBankViewsMeta, buildBankLayer, HORIZONS } from './bankviews.js';
 import { ingestImports } from './imports.js';
-import { computeAll } from './engine.js';
+import { computeAll, driverTimeline } from './engine.js';
 import { runBacktest } from './backtest.js';
 import { addDays, signalInstant } from './util.js';
 import { makeBriefings, recentJournal, saveEdition } from './briefing.js';
@@ -37,9 +37,12 @@ export async function main() {
       const last = loadSeries('y2.' + c)?.obs.at(-1)?.d;
       yieldStarts[c] = last ? addDays(last, -30) : src.history_start;
     }
-    const got = await fetchAll(cfg, src, { start, yieldStarts, log });
+    const gold = loadSeries('ctx.GOLD');
+    const goldStart = gold?.meta.bcrpHistoryFrom && gold.obs.length ? addDays(gold.obs.at(-1).d, -30) : null;
+    const got = await fetchAll(cfg, src, { start, yieldStarts, goldStart, log });
     health.merge = [];
-    for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }
+    const received = new Date().toISOString();
+    for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, s.id.startsWith('ctx.') ? received : now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }
     if (got.cot.length) mergeRecords('cot', got.cot, r => `${r.ccy}|${r.report_date}`);
     if (got.events.length) {
       // il consenso visto prima dell'evento non viene sovrascritto da letture successive
@@ -145,7 +148,10 @@ export async function main() {
   // integrità: nessuna osservazione, COT o report duplicato
   const dup = arr => arr.length - new Set(arr).size;
   health.integrity = { duplicate_obs: Object.values(S.series).reduce((a, x) => a + dup(x.obs.map(o => o.d)), 0), duplicate_cot: dup(S.cot.map(r => r.ccy + r.report_date)), duplicate_reports: dup(S.reports.map(r => r.id)), duplicate_events: dup(S.events.map(e => e.id)) };
-  for (const c of ['SP500', 'VIXCLS', 'DCOILWTICO', 'COPPER']) { const s = S.series['ctx.' + c]; health.series.push({ id: 'ctx.' + c, desc: s?.meta.desc || c, source: s?.meta.source || null, unit: s?.meta.unit || null, last_obs: s?.obs.at(-1)?.d || null, available_at: s?.obs.at(-1)?.avail || null, updated: s?.meta.updated || null, count: s?.obs.length || 0, status: !s ? 'mancante' : busDays(s.obs.at(-1).d, R.asOf) > 3 ? 'obsoleto' : 'aggiornato' }); }
+  for (const c of ['SP500', 'VIXCLS', 'DCOILWTICO', 'COPPER', 'GOLD']) {
+    const s = S.series['ctx.' + c], last = s && driverTimeline(s).at(-1);
+    health.series.push({ id: 'ctx.' + c, desc: s?.meta.desc || c, source: s?.meta.source || null, unit: s?.meta.unit || null, last_obs: last?.d || null, available_at: last?.avail || null, updated: s?.meta.updated || null, count: s?.obs.length || 0, status: !last ? 'mancante' : busDays(last.d, R.asOf) > 3 ? 'obsoleto' : 'aggiornato' });
+  }
 
   fs.mkdirSync(path.join(OUT, 'pairs'), { recursive: true });
   const rows = R.cards.map(c => ({ pair: c.pair, base: c.base, quote: c.quote, method: c.method, method_label: c.method_label, driver: c.driver, updated: c.rates_obs_date, divergent: c.divergent,
