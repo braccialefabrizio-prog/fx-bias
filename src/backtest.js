@@ -83,7 +83,7 @@ export function runBacktest(S, cfg) {
             if (!price[i + 1] || !price[i + 1 + h]) continue;
             const method = methods[i];
             if (!method) continue;
-            const dir = strat === 'shock' ? ratesShock(price, spreads[method], i, cfg) : (dislocation(price, drivers[method], i, cfg)?.dir || 0);
+            const dir = strat === 'shock' ? ratesShock(price, spreads[method], i, cfg) : (dislocation(price, drivers[cfg.uor.dislocMethod || method] || drivers[method], i, cfg)?.dir || 0);
             if (dir && record(strat, i, h, dir)) i += h; // salta fino all'uscita
           }
         }

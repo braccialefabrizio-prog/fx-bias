@@ -318,7 +318,9 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
     }
     const Dser = H._series?.D || []; delete H._series;
     const reg = method ? regimeOf(price, Dser, ctx, last, cfg, b, q) : null;
-    const uor = U ? pairUor(cfg, price, method ? Dser : null, last, { b, q, ctx, cot: S.cot, instant: T }) : null;
+    // la dislocazione usa sempre il metodo indicato in config (2 anni: nel backtest rende molto più del tasso a 1 anno)
+    const dm = cfg.uor?.dislocMethod, Ddis = dm && A[dm]?.[b] && A[dm]?.[q] ? rateDifferential(A[dm][b].v, A[dm][q].v) : null;
+    const uor = U ? pairUor(cfg, price, method ? Dser : null, last, { b, q, ctx, cot: S.cot, instant: T, Ddis }) : null;
     const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, tff: tffNow, monthEnd: ME, macro: macroNow, macroAlerts, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
     card.banks = reportsForPair(S.reports || [], pair, dates[last]).map(br => { const d = divergences(br, cfg.horizons, H, cotNow[b], cotNow[q]); return { ...br, diverge: d.out, agree: d.agree }; });
     cards.push(card);
@@ -341,7 +343,7 @@ export function pairUor(cfg, price, Draw, i, x = null) {
   // segnali delle strategie di Donnelly, calcolati sulle serie complete (la scelta della strategia avviene in run.js con la griglia del backtest)
   let signals = null;
   if (x) {
-    const D = Draw ? Draw.map(v => v == null ? null : v) : null, disl = D ? dislocation(price, pairDrivers(x.b, x.q, D, x.ctx, cfg.uor.dislocExtraDrivers), i, cfg) : null;
+    const D = Draw ? Draw.map(v => v == null ? null : v) : null, DD = x.Ddis || D, disl = DD ? dislocation(price, pairDrivers(x.b, x.q, DD, x.ctx, cfg.uor.dislocExtraDrivers), i, cfg) : null;
     signals = { shock: D ? ratesShock(price, D, i, cfg) : 0, disloc: disl?.dir || 0, disloc_detail: disl, cot: cotFollowDir(cotRows(x.cot, x.b), cotRows(x.cot, x.q), x.instant, cfg) };
   }
   return { state: ps, vol: vs, regime: regimeKey(ps, vs), flows, breakout: rangeBreakout(price, i, cfg), driver: Draw ? driverBreak(price, Draw, i, cfg) : null, signals };
