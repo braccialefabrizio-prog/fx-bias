@@ -107,3 +107,5 @@ td.pair a{font:600 17px Outfit,sans-serif;text-decoration:none}
 .stars{letter-spacing:1px;color:var(--or);font-size:14px}.stars .off{color:var(--line)}.stars .you{color:var(--mut);margin-left:2px}
 .conv.alta .stars{color:var(--up)}.conv.bassa .stars{color:var(--dn)}
 .warn{margin:6px 0;padding:6px 8px;border-left:3px solid var(--or);background:color-mix(in srgb,var(--or) 10%,transparent);font-size:12px;line-height:1.4}
+.ctx{margin:18px 0 0;border-top:1px solid var(--line);padding-top:10px}.ctx>summary{cursor:pointer;padding:10px 0;list-style:none;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.ctx>summary::-webkit-details-marker{display:none}.ctx>summary::before{content:'▸';color:var(--mut);margin-right:4px;transition:transform .15s}.ctx[open]>summary::before{transform:rotate(90deg)}
+.head .hsel{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut);margin-left:auto}

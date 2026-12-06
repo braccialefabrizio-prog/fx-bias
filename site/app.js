@@ -17,7 +17,7 @@ async function get(path) {
   if (!r.ok) throw new Error(path + ' ' + r.status);
   return edition[path] = await r.json();
 }
-const state = { ccy: '', h: '5', dir: '', div: false };
+const state = { ccy: '', h: '5', dir: '', div: false, ctx: false };
 try { Object.assign(state, JSON.parse(localStorage.getItem('fxb-filters') || '{}')); } catch {}
 
 new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while (p = p.previousElementSibling) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document, { childList: true, subtree: true });
@@ -86,11 +86,13 @@ function viewRanking(L) {
   const zb = z => { if (z == null) return '<span class="zbar"></span>'; const w = Math.min(50, Math.abs(z) / 2 * 50); return `<span class="zbar" title="z ${z}"><i class="${z >= 0 ? 'up' : 'dn'}" style="${z >= 0 ? 'left' : 'right'}:50%;width:${w}%"></i></span>`; };
   const ev = e => e ? `<b>${esc(e.ccy)}</b> ${esc(e.title)}<br><span class="mut small">${rome(e.time_utc)}${e.consensus ? ' · cons. ' + esc(e.consensus) : ' · consenso n.d.'}</span>` : '<span class="mut">nessuno in calendario</span>';
   return `<section class="band">
-  <div class="head"><div><h1>Dove esprimere una tesi</h1><p>Le 28 coppie G10 ordinate per intensità del repricing dei tassi attesi a ${h} sedute (z = variazione del differenziale divisa per la sua deviazione standard a ${L.model.volWindow} sedute; soglie ±${L.model.thresholds.bullish}).</p></div></div>
-  <div class="sum"><div><b class="up">${cnt('rialzista')}</b><span>rialziste a ${h} sedute</span></div><div><b class="dn">${cnt('ribassista')}</b><span>ribassiste</span></div><div><b>${cnt('neutrale')}</b><span>neutrali</span></div><div><b>${cnt('dati_insufficienti')}</b><span>dati insufficienti</span></div></div>
+  <div class="head"><div><h1>Bias di oggi</h1><p>Sono operative solo le coppie nel Quadro qui sotto: strategia con vantaggio storico, stelle e avvisi. La tabella delle 28 coppie, più in basso, è contesto e non va letta come segnale.</p></div>
+   <label class="hsel">Orizzonte<select id="f-h0">${H.map(x => `<option value="${x}"${String(x) === h ? ' selected' : ''}>${x} sedute</option>`).join('')}</select></label></div>
   ${quadro(L, h)}
   <div id="changes"></div>
-  <h2 style="margin-top:8px">Contesto e dettaglio</h2>
+  <details class="ctx" id="ctx"${state.ctx ? ' open' : ''}><summary><b>Contesto: le 28 coppie</b> <span class="mut small">· lettura grezza di tassi, banche e flussi, non sono segnali operativi</span></summary>
+  <p class="mut small">Ordinate per intensità del repricing dei tassi attesi a ${h} sedute (z = variazione del differenziale divisa per la sua deviazione standard a ${L.model.volWindow} sedute; soglie ±${L.model.thresholds.bullish}). Seguire da sola la lettura dei tassi non ha dato vantaggio nel backtest: lo score indica l’edge storico del segnale tassi su ogni coppia.</p>
+  <div class="sum"><div><b class="up">${cnt('rialzista')}</b><span>rialziste a ${h} sedute</span></div><div><b class="dn">${cnt('ribassista')}</b><span>ribassiste</span></div><div><b>${cnt('neutrale')}</b><span>neutrali</span></div><div><b>${cnt('dati_insufficienti')}</b><span>dati insufficienti</span></div></div>
   ${strengthPanel(L, h)}
   <div class="filters">
    <label>Valuta<select id="f-ccy"><option value="">Tutte</option>${CCY.map(c => `<option${state.ccy === c ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -99,9 +101,9 @@ function viewRanking(L) {
    <label style="display:flex;gap:8px;align-items:center;min-height:44px;color:var(--ink)"><input type="checkbox" id="f-div" style="min-height:0;width:20px;height:20px"${state.div ? ' checked' : ''}> solo orizzonti divergenti</label>
    <span class="mut small" style="margin-left:auto">${rows.length} coppie</span>
   </div>
-  <div class="scroll"><table class="stack"><thead><tr><th>Coppia</th>${H.map(x => `<th>Bias ${x}</th>`).join('')}<th>Banche tattico</th><th>Banche 1–3m</th><th class="n">Diff. bp</th><th class="n">Δ${h} bp</th><th>z ${h}</th><th class="n" title="Edge storico del segnale tassi su questa coppia nel regime attuale (Netto Number, The Global Macro Edge). 0-25 edge negativo, 26-50 marginale, oltre 50 utilizzabile.">Score ${h}</th><th class="n" title="Variazione del cambio in multipli di rischio (Roney Ratio)">Flussi ${h}</th><th>Driver principale</th><th>Prossimo evento</th><th>Dati tassi al</th></tr></thead><tbody>
+  <div class="scroll"><table class="stack"><thead><tr><th>Coppia</th>${H.map(x => `<th title="Lettura grezza del differenziale tassi, non un segnale operativo">Tassi ${x}</th>`).join('')}<th>Banche tattico</th><th>Banche 1–3m</th><th class="n">Diff. bp</th><th class="n">Δ${h} bp</th><th>z ${h}</th><th class="n" title="Edge storico del segnale tassi su questa coppia nel regime attuale (Netto Number, The Global Macro Edge). 0-25 edge negativo, 26-50 marginale, oltre 50 utilizzabile.">Score ${h}</th><th class="n" title="Variazione del cambio in multipli di rischio (Roney Ratio)">Flussi ${h}</th><th>Driver principale</th><th>Prossimo evento</th><th>Dati tassi al</th></tr></thead><tbody>
   ${rows.map(r => `<tr class="rowlink" data-go="${r.pair}"><td class="pair"><a href="#${r.pair}">${fmtPair(r.pair)}</a>${r.method === 'proxy2y' ? ' <span class="chip px" title="Proxy rendimenti governativi a 2 anni">proxy 2y</span>' : ''}${r.divergent ? '<br><span class="flag">divergenti</span>' : ''}</td>${H.map(x => `<td>${chip(r.h[x].status)}</td>`).join('')}<td>${bchip(r.bank?.tattico)}</td><td>${bchip(r.bank?.m1_3)}</td><td class="n">${sg(r.h[h].D, 0)}</td><td class="n ${r.h[h].delta > 0 ? 'up' : r.h[h].delta < 0 ? 'dn' : ''}">${sg(r.h[h].delta)}</td><td>${zb(r.h[h].z)} <span class="small">${sg(r.h[h].z, 2)}</span></td><td class="n">${scoreCell(r.score?.[h])}</td><td class="n">${r.flows?.[h]?.roney != null ? sg(r.flows[h].roney, 2) : '–'}${r.driver_broken ? ' <span class="flag" title="Correlazione cambio-differenziale rotta nelle ultime 20 sedute">driver?</span>' : ''}</td><td>${esc(r.driver)}${(r.bank_ideas || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'}${x.source === 'modello' ? ' · modello' : ''}</span>`).join('')}${(r.banks || []).map(x => `<br><span class="small"><b>${esc(x.bank)}</b> ${x.dir > 0 ? '<span class="up">long</span>' : '<span class="dn">short</span>'} · ${x.status === 'nuova' ? 'nuova' : 'confermata'} ${esc(x.date.split('-').reverse().join('/'))}</span>`).join('')}</td><td>${ev(r.next_event)}</td><td class="n">${dIt(r.updated)}</td></tr>`).join('') || `<tr><td colspan="11" class="mut">Nessuna coppia con questi filtri.</td></tr>`}
-  </tbody></table></div></section>`;
+  </tbody></table></div></details></section>`;
 }
 
 /* ---------- scheda coppia ---------- */
@@ -113,7 +115,7 @@ async function viewPair(p, L, focusH) {
   const ev = e => e.none ? `<li><b>${esc(e.ccy)}</b>: nessun evento ad alto o medio impatto in calendario.</li>` : `<li><b>${esc(e.ccy)} · ${esc(e.title)}</b>, ${rome(e.time_utc)}. ${e.consensus ? `Consenso ${esc(e.consensus)}, precedente ${esc(e.previous ?? 'n.d.')}.` : '<span class="st-warn">Consenso non disponibile.</span>'} ${c.briefings ? '' : `Rafforza la tesi: ${esc(e.strengthen)}.`}</li>`;
   const cot = Object.values(c.cot || {});
   return `<section class="band">
-  <p class="small"><a href="#classifica">← Classifica</a></p>
+  <p class="small"><a href="#classifica">← Bias di oggi</a></p>
   <div class="ph"><h1>${fmtPair(p)}</h1>${H.map(h => `<span>${h}s ${chip(c.horizons[h].status)}</span>`).join('')}${c.divergent ? '<span class="flag">Orizzonti divergenti: leggi entrambe le motivazioni</span>' : ''}${c.method_label ? `<span class="chip ${c.method === 'proxy2y' ? 'px' : ''}">${esc(c.method_label)}</span>` : ''}</div>
   ${c.quality ? `<p class="small">${H.map(h => { const q = c.quality[h]; return q?.dir ? `<span class="conv ${q.level}">${starsHtml(q)}&nbsp;${h} sedute: ${CONV[q.level]}</span> ` : ''; }).join('')}</p>${H.map(h => (c.quality[h]?.warnings || []).map(w => `<p class="warn">⚠ ${h} sedute · ${esc(w.t)}</p>`).join('')).join('')}` : ''}
   ${pairBriefings(c, L, focusH)}
@@ -292,12 +294,14 @@ function csvToObjs(text) {
 function after(h, L) {
   if (/^[A-Z]{6}$/.test(h)) get(`data/pairs/${h}.json`).then(drawChart);
   if (h === 'classifica') renderChanges();
-  const save = () => { try { localStorage.setItem('fxb-filters', JSON.stringify({ ccy: state.ccy, h: state.h, dir: state.dir, div: state.div })); } catch {} };
+  const save = () => { try { localStorage.setItem('fxb-filters', JSON.stringify({ ccy: state.ccy, h: state.h, dir: state.dir, div: state.div, ctx: state.ctx })); } catch {} };
   const on = (id, ev, f) => $(id)?.addEventListener(ev, f);
   on('#f-ccy', 'change', e => { state.ccy = e.target.value; save(); route(); });
   on('#f-h', 'change', e => { state.h = e.target.value; save(); route(); });
   on('#f-dir', 'change', e => { state.dir = e.target.value; save(); route(); });
   on('#f-div', 'change', e => { state.div = e.target.checked; save(); route(); });
+  on('#f-h0', 'change', e => { state.h = e.target.value; save(); route(); });
+  on('#ctx', 'toggle', e => { state.ctx = e.target.open; save(); });
   on('#bt-pair', 'change', e => { state.btPair = e.target.value; route(); });
   document.querySelectorAll('tr[data-go]').forEach(tr => tr.addEventListener('click', e => { if (!e.target.closest('a')) location.hash = tr.dataset.go; }));
   on('#imp-type', 'change', e => { state.imp = e.target.value; route(); });
@@ -359,7 +363,7 @@ function quadro(L, h) {
      ${brief ? `<div class="brief-link">Briefing a ${h} sedute · riesame ${dIt(brief.due)}</div>` : ''}
     </a>`;
   };
-  return `<h2>Bias di oggi a ${h} sedute</h2>
+  return `<h2>Quadro a ${h} sedute</h2>
   <p class="qlegend">La griglia confronta tassi (OIS o proxy a 2 anni), flussi, ritorno alla media, shock dei tassi, dislocazione dai driver e COT. Per ogni coppia mostra la strategia ammessa con lo score più alto nel regime attuale. L’edge include spread e swap stimati. La selezione richiede almeno 30 segnali e un edge positivo sia nel regime aggregato sia nel campione aggregato dal 2021. Le stelle riassumono fondamentali, prezzo e cross-asset, posizionamento ed edge storico. Un evento chiave riduce il punteggio. Il modello assegna fino a quattro stelle. La quinta è riservata alla tua lettura del grafico.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE con i tassi della sera precedente.</b>' : ''}</p>
   ${rows.length ? `<div class="qd">${rows.map(card).join('')}</div>` : '<p class="qnone">Nessuna coppia con un bias direzionale su questo orizzonte.</p>'}
   <p class="qnone"><b>Non operative</b> (nessuna strategia con edge nel regime attuale): ${none.map(r => `<a href="#${r.pair}">${fmtPair(r.pair)}</a>`).join(', ') || 'nessuna'}${na.length ? ` · <b>dati insufficienti:</b> ${na.map(r => fmtPair(r.pair)).join(', ')}` : ''}</p>`;
