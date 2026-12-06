@@ -222,7 +222,7 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, frontStarts 
       }
       else if (s.provider === 'RBA') rows = parseRba(await http('https://www.rba.gov.au/statistics/tables/csv/f2-data.csv'), s.series);
       else if (s.provider === 'RBA_F1') rows = parseRbaF1(await http('https://www.rba.gov.au/statistics/tables/csv/f1-data.csv'), s.prefer);
-      else if (s.provider === 'SNB') rows = await snbYields(http, s.cube, from, s.tenor || '2J');
+      else if (s.provider === 'SNB') rows = await snbYields(http, s.cube, from, s.tenor || '2J', today);
       else if (s.provider === 'BOE') rows = await boeYields(http, from, today, { curve: s.curve || 'nominal', tenor: s.tenor || 2 });
       else if (s.provider === 'RBNZ') {
         rows = await parseRbnz(await http(s.url, { as: 'buf' }), s.series, s.years || 2);
@@ -235,7 +235,7 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, frontStarts 
       }
       const col = rows.column; rows = rows.filter(r => r.d && r.d >= from && r.v != null).sort((a, b) => a.d.localeCompare(b.d)); rows.column = col;
       if (!rows.some(r => r.v != null)) throw new Error('nessun valore numerico');
-      out.series.push({ id: B.prefix + c, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: B.desc(c), proxy: B.proxy, verifica: s.verifica }, obs: withAvail(rows, s.publish) });
+      out.series.push({ id: B.prefix + c, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: B.desc(c), proxy: B.proxy, verifica: s.verifica, ...(rows.column?.cube ? { snbCube: rows.column.cube } : {}) }, obs: withAvail(rows, s.publish) });
       ok(name, { rows: rows.length, last: rows.at(-1)?.d, ...(rows.column ? { message: 'colonna usata: ' + rows.column.how } : {}) });
     } catch (e) { ko(name, e, { fallback: s.provider === 'RBNZ' ? 'scarica hb2-daily-close.xlsx dal sito RBNZ e caricalo in data/imports' : B.fallback }); }
   }

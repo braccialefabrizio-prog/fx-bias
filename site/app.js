@@ -264,7 +264,7 @@ function drawChart(c) {
 /* ---------- fonti ---------- */
 async function viewSources() {
   const H = await get('data/health.json');
-  const st = s => s === 'ok' || s === 'aggiornato' ? `<span class="st-ok">${esc(s)}</span>` : /errore|mancante/.test(s) ? `<span class="st-ko">${esc(s)}</span>` : `<span class="st-warn">${esc(s)}</span>`;
+  const st = s => ['ok', 'aggiornato', 'mensile', 'manuale', 'non usata (2 anni)'].includes(s) ? `<span class="st-ok">${esc(s)}</span>` : /errore|mancante/.test(s) ? `<span class="st-ko">${esc(s)}</span>` : `<span class="st-warn">${esc(s)}</span>`;
   return `<section class="band"><div class="head"><div><h1>Fonti e dati</h1><p>Esito dell'ultimo download, stato di ogni serie e import CSV. Le serie obsolete (oltre 3 sedute di ritardo), mancanti o proxy sono segnalate: ogni numero della dashboard viene da qui.</p></div></div>
   <h2 style="font-size:22px;margin:8px 0">Ultimo download · ${rome(H.generated_at)}${H.run ? ` · <a href="${esc(H.run.url)}" target="_blank" rel="noopener">run GitHub #${esc(H.run.id)}</a> (${esc(H.run.event)})` : ''}</h2>
   ${H.integrity ? `<p class="small">Controllo duplicati: osservazioni ${H.integrity.duplicate_obs}, COT ${H.integrity.duplicate_cot}, report ${H.integrity.duplicate_reports}, eventi ${H.integrity.duplicate_events}.</p>` : ''}

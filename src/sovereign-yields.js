@@ -49,19 +49,33 @@ export async function boeYields(http, start, today, { curve = 'nominal', tenor =
 }
 
 // Identificativo restituito dalla SNB per "CHF Swiss Confederation bond issues / 2 years".
-const swissKey = (tenor = '2J') => `EPB@SNB.rendeiduebd{CHF,${tenor}}`;
+// rendoblid (panoramica giornaliera) non ha la dimensione valuta; rendeiduebd sì
+const swissKey = (tenor = '2J', cubeId = 'rendeiduebd') => cubeId === 'rendoblid' ? `EPB@SNB.rendoblid{${tenor}}` : `EPB@SNB.${cubeId}{CHF,${tenor}}`;
 
-export function swissConfederation2y(cube, tenor = '2J') {
-  const key = swissKey(tenor), matches = (cube.timeseries || []).filter(series => series.metadata?.key === key);
+export function swissConfederation2y(cube, tenor = '2J', cubeId = 'rendeiduebd') {
+  const key = swissKey(tenor, cubeId), matches = (cube.timeseries || []).filter(series => series.metadata?.key === key);
   if (matches.length !== 1) throw new Error(`SNB: serie sovrana ${tenor} ambigua o assente (${key})`);
   return matches[0];
 }
 
-export async function snbYields(http, cubeId, start, tenor = '2J') {
+async function snbCube(http, cubeId, start, tenor) {
   const base = 'https://data.snb.ch/api/cube/' + cubeId + '/data/json/en';
-  const query = new URLSearchParams({ fromDate: start, dimSel: `D0(CHF),D1(${tenor})` });
-  const series = swissConfederation2y(await http(base + '?' + query, { as: 'json' }), tenor);
-  const rows = series.values.map(row => ({ d: row.date, v: toNum(row.value) }));
-  rows.column = { how: series.metadata.key };
+  const query = new URLSearchParams({ fromDate: start, dimSel: cubeId === 'rendoblid' ? `D0(${tenor})` : `D0(CHF),D1(${tenor})` });
+  const series = swissConfederation2y(await http(base + '?' + query, { as: 'json' }), tenor, cubeId);
+  const rows = series.values.map(row => ({ d: row.date, v: toNum(row.value) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.d) && r.v != null);
+  rows.column = { how: series.metadata.key, cube: cubeId };
   return rows;
+}
+/** Prova più cubi SNB (es. la panoramica giornaliera rendoblid e l'archivio rendeiduebd, aggiornato a inizio mese) e tiene il più aggiornato. */
+export async function snbYields(http, cubeIds, start, tenor = '2J', today = new Date().toISOString().slice(0, 10)) {
+  let best = null; const errs = [];
+  for (const id of [].concat(cubeIds)) {
+    try { const rows = await snbCube(http, id, start, tenor); if (rows.length && (!best || rows.at(-1).d > best.at(-1).d)) best = rows; }
+    catch (e) { errs.push(`${id}: ${e.message}`); }
+  }
+  if (!best) throw new Error('SNB: nessun cubo con dati (' + errs.join(' · ') + ')');
+  // giornaliero solo se l'ultimo dato è di questi giorni; altrimenti vale la regola di pubblicazione mensile
+  const daily = best.at(-1).d >= addDays(today, -6);
+  best.column = { ...best.column, cube: daily ? best.column.cube : best.column.cube + '-mensile', how: `${best.column.how}${daily ? '' : ' (aggiornamento mensile)'}` };
+  return best;
 }

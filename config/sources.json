@@ -55,7 +55,10 @@
     },
     "CHF": {
       "provider": "SNB",
-      "cube": "rendeiduebd",
+      "cube": [
+        "rendoblid",
+        "rendeiduebd"
+      ],
       "label": "curva spot della Confederazione svizzera, scadenza 2 anni",
       "verifica": "formato documentato",
       "publish": {
@@ -147,7 +150,10 @@
     },
     "CHF": {
       "provider": "SNB",
-      "cube": "rendeiduebd",
+      "cube": [
+        "rendoblid",
+        "rendeiduebd"
+      ],
       "tenor": "1J",
       "label": "curva spot della Confederazione, 1 anno",
       "verifica": "formato documentato",

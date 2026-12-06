@@ -183,7 +183,13 @@ export async function main() {
     const s = S.series[id]; const lastD = s?.obs.at(-1)?.d || null;
     const lag = lastD ? busDays(lastD, R.asOf) : null;
     health.series.push({ id, desc: s?.meta.desc || id, source: s?.meta.source || null, unit: s?.meta.unit || null, proxy: !!s?.meta.proxy, imported: !!s?.meta.imported, verifica: s?.meta.verifica || null,
-      last_obs: lastD, available_at: s?.obs.at(-1)?.avail || null, updated: s?.meta.updated || null, count: s?.obs.length || 0, status: !s ? 'mancante' : lag > 3 ? 'obsoleto' : 'aggiornato', lag_sessions: lag });
+      last_obs: lastD, available_at: s?.obs.at(-1)?.avail || null, updated: s?.meta.updated || null, count: s?.obs.length || 0, status: !s ? (id.startsWith('ois.') && !src.front1y?.[c] ? 'non usata (2 anni)' : 'mancante') : cfg.rateMethods.monthly?.[c] && !id.startsWith('fx.') && s.meta?.snbCube !== 'rendoblid' ? (lag > 25 ? 'obsoleto' : 'mensile') : lag > 3 ? 'obsoleto' : 'aggiornato', lag_sessions: lag });
+  }
+  // RBNZ: il download diretto è bloccato; se le serie importate a mano sono fresche, la fonte non è un errore
+  for (const s of health.sources || []) if (/^RBNZ /.test(s.source) && s.status === 'errore') {
+    const id = s.source.includes('breve') ? 'ois.NZD' : 'y2.NZD', ser = S.series[id], lag = ser ? busDays(ser.obs.at(-1).d, R.asOf) : null;
+    if (ser?.meta?.imported && lag != null && lag <= 7) Object.assign(s, { status: 'manuale', message: `download automatico bloccato dalla RBNZ; dati dal file caricato a mano, ultimo ${ser.obs.at(-1).d}. Ricarica hb2-daily-close.xlsx una volta a settimana.` });
+    else if (ser?.meta?.imported) Object.assign(s, { message: `download bloccato e file manuale vecchio (ultimo ${ser.obs.at(-1).d}): ricarica hb2-daily-close.xlsx` });
   }
   const lastCot = Object.values(R.cot).filter(Boolean).map(c => c.report_date).sort().at(-1) || null;
   health.records = { cot_last_report: lastCot, events_next: S.events.filter(e => e.time_utc > now).length, macro_releases: S.macro.length, retail_last: S.retail.map(r => r.time_utc).sort().at(-1) || null, amt_levels: S.amt.length };

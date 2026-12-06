@@ -79,10 +79,19 @@ export function rateSignal(rA, rB, h, cfg) {
   }
   return { D, dl, sd, z, st };
 }
+export function monthlyAvail(d, mo) {
+  const [y, m] = d.split('-').map(Number), next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+  return availableAt(next, { time: mo.time || '12:00', tz: mo.tz || 'UTC', dayOffset: mo.dayOffset ?? 1 });
+}
 /** Sceglie il metodo coerente per entrambe le valute: OIS se presente per tutte e due, altrimenti proxy 2y se ammessa. */
 export function rateArrays(S, cfg, dates, instants) {
   const A = {};
-  for (const m of ['ois', 'proxy2y']) { A[m] = {}; for (const c of cfg.currencies) { const id = (m === 'ois' ? 'ois.' : 'y2.') + c; A[m][c] = alignAsOf(S.series[id], dates, instants, cfg.rateMethods.maxStaleDays); } }
+  for (const m of ['ois', 'proxy2y']) { A[m] = {}; for (const c of cfg.currencies) {
+    const id = (m === 'ois' ? 'ois.' : 'y2.') + c, mo = S.series[id]?.meta?.snbCube === 'rendoblid' ? null : cfg.rateMethods.monthly?.[c]; // la panoramica SNB giornaliera non ha il ritardo mensile
+    // fonti che pubblicano i dati giornalieri una volta al mese (SNB): ogni giorno diventa noto solo a inizio mese successivo
+    const series = mo && S.series[id] ? { ...S.series[id], obs: S.series[id].obs.map(o => ({ ...o, avail: [o.avail, monthlyAvail(o.d, mo)].sort().at(-1) })) } : S.series[id];
+    A[m][c] = alignAsOf(series, dates, instants, mo?.maxStaleDays ?? cfg.rateMethods.maxStaleDays);
+  } }
   return A;
 }
 export function chooseMethod(A, cfg, b, q, i) {
