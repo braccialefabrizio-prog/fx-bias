@@ -16,7 +16,7 @@
   "signalTime": { "_nota": "ora di generazione del segnale, Europe/Rome", "hour": 22, "minute": 0 },
   "cot": { "percentileWeeks": 156, "crowdedHigh": 90, "crowdedLow": 10 },
   "retail": { "imbalancePct": 60, "minObsForValidation": 30 },
-  "macro": { "surpriseLookbackObs": 24, "recentSessions": 5, "reactionMinZ": 1, "reactionMinRange": 0.5 },
+  "macro": { "surpriseLookbackObs": 24, "recentSessions": 5, "reactionMinZ": 1, "reactionMinRange": 0.5, "reactionMinRangeIntraday": 0.25 },
   "regime": { "window": 60, "minAbsCorr": 0.2, "maxDriverAgeDays": 7, "drivers": { "rates": true, "risk": "SP500", "oil": "DCOILWTICO", "metals": "COPPER", "gold": "GOLD" } },
   "backtest": { "startDate": "2016-01-01", "minSignalsForReport": 10 },
   "uor": { "_nota": "Moduli Unit-of-Risk (The Global Macro Edge). Non cambiano il segnale sui tassi: flussi, regime, COT, rottura del driver, Netto Number nel backtest. Soglie = ipotesi da verificare.",

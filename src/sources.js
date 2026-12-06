@@ -1,4 +1,5 @@
 // Connettori alle fonti. Ogni parser è separato dal download per poterlo testare con dati reali salvati.
+import { dailyCloses } from './dukascopy.js';
 import { boeYields, snbYields } from './sovereign-yields.js';
 import { availableAt, parseCsv, csvObjects, toNum, addDays } from './util.js';
 
@@ -150,7 +151,7 @@ export function parseMyfxbook(json, fetchedAt) {
 }
 
 /* ---------- download ---------- */
-export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = null, env = process.env, log = console.log }) {
+export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = null, copperStart = null, dukaFetcher = null, env = process.env, log = console.log }) {
   const out = { series: [], cot: [], events: [], retail: [], health: [] };
   const ok = (name, info) => out.health.push({ source: name, status: 'ok', ...info });
   const ko = (name, e, extra = {}) => { out.health.push({ source: name, status: 'errore', message: String(e.message || e).slice(0, 300), ...extra }); log('ERRORE', name, e.message); };
@@ -214,6 +215,17 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = 
       out.series.push(gold);
       ok('BCRP oro', { rows: gold.obs.length, last: gold.obs.at(-1).d, message: gold.meta.format + '. ' + src.gold.nota });
     } catch (e) { ko('BCRP oro', e, { fallback: 'import CSV commodities (GOLD)' }); }
+  }
+
+  // Rame giornaliero da Dukascopy (sostituisce l'import CSV quando funziona)
+  if (src.dukascopy?.copper) {
+    const c = src.dukascopy.copper;
+    try {
+      const rows = await dailyCloses(c.instrument, copperStart || start, fetchedAt.slice(0, 10), dukaFetcher);
+      if (!rows.length) throw new Error('nessuna barra giornaliera');
+      out.series.push({ id: c.id, meta: { source: `${src.dukascopy.provider} – ${c.label}`, unit: 'USD/libbra', desc: 'Rame (Dukascopy)' }, obs: withAvail(rows, c.publish) });
+      ok('Dukascopy rame', { rows: rows.length, last: rows.at(-1)?.d, message: 'ultima chiusura ' + rows.at(-1)?.d });
+    } catch (e) { ko('Dukascopy rame', e, { fallback: 'import CSV commodities (COPPER)' }); }
   }
 
   // COT CFTC Legacy Futures Only, non-commercial

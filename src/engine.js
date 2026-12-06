@@ -155,7 +155,21 @@ const comparableSurprise = (m, cfg) => m.surprise_z == null
   : Math.abs(m.surprise_z) >= (cfg.macro.reactionMinZ ?? 1);
 
 /** Movimento del paniere fra i fixing che racchiudono l'annuncio, in unità di range giornaliero. */
-export function macroReaction(m, allPrices, dates, last, cfg, asOf = null) {
+export function macroReaction(m, allPrices, dates, last, cfg, asOf = null, intra = null) {
+  // con la finestra intraday Dukascopy: prezzo prima dell'annuncio contro 30 minuti dopo, in frazioni del range giornaliero medio
+  if (intra?.pairs?.length) {
+    const day = m.time_utc.slice(0, 10); let k = last; while (k > 0 && dates[k] >= day) k--;
+    const xs = [];
+    for (const x of intra.pairs) {
+      const p = allPrices.find(a => a.b + a.q === x.pair || a.q + a.b === x.pair); if (!p) continue;
+      const ru = riskUnit(p.price, k, 1, cfg.uor?.riskLookback || 252); if (ru) xs.push(x.ret_pct / ru);
+    }
+    if (xs.length) {
+      const r = mean(xs), news = m.tone === 'hawkish' ? 1 : m.tone === 'dovish' ? -1 : 0, big = comparableSurprise(m, cfg);
+      const pv = news && big && Math.abs(r) >= (cfg.macro.reactionMinRangeIntraday ?? 0.25) && Math.sign(r) === -news ? (news > 0 ? 'buona_notizia_prezzo_cattivo' : 'cattiva_notizia_prezzo_buono') : null;
+      return { reaction_ru: round(r, 2), reaction_window: `${intra.after_min} minuti`, reaction_from: intra.pairs[0].pre_t, reaction_to: intra.pairs[0].post_t, reaction_pairs: xs.length, price_vs_news: pv };
+    }
+  }
   const fixT = d => availableAt(d, { time: '14:15', tz: 'Europe/Rome', dayOffset: 0 });
   const release = Date.parse(m.time_utc), pending = { reaction_ru: null, price_vs_news: null };
   let k0 = last;
@@ -172,10 +186,10 @@ export function macroReaction(m, allPrices, dates, last, cfg, asOf = null) {
   if (!xs.length) return { reaction_ru: null, price_vs_news: null };
   const r = mean(xs), news = m.tone === 'hawkish' ? 1 : m.tone === 'dovish' ? -1 : 0, big = comparableSurprise(m, cfg);
   const pv = news && big && Math.abs(r) >= (cfg.macro.reactionMinRange ?? 0.5) && Math.sign(r) === -news ? (news > 0 ? 'buona_notizia_prezzo_cattivo' : 'cattiva_notizia_prezzo_buono') : null;
-  return { reaction_ru: round(r, 2), reaction_from: dates[k0], reaction_to: dates[k0 + 1], reaction_pairs: xs.length, price_vs_news: pv };
+  return { reaction_ru: round(r, 2), reaction_window: 'fixing BCE successivo', reaction_from: dates[k0], reaction_to: dates[k0 + 1], reaction_pairs: xs.length, price_vs_news: pv };
 }
 
-export function macroEventReactions(releases, allPrices, dates, last, cfg, asOf) {
+export function macroEventReactions(releases, allPrices, dates, last, cfg, asOf, intraday = []) {
   const groups = new Map(), alerts = [];
   for (const release of releases) {
     const instant = Date.parse(release.time_utc);
@@ -189,7 +203,8 @@ export function macroEventReactions(releases, allPrices, dates, last, cfg, asOf)
     const tones = new Set(directional.map(m => m.tone));
     const lead = directional.find(m => comparableSurprise(m, cfg));
     const news = tones.size === 1 && lead ? lead : { ...group[0], tone: null };
-    const { price_vs_news, ...move } = macroReaction(news, allPrices, dates, last, cfg, asOf);
+    const intra = intraday.find(x => x.ccy === news.ccy && Date.parse(x.time_utc) === Date.parse(news.time_utc));
+    const { price_vs_news, ...move } = macroReaction(news, allPrices, dates, last, cfg, asOf, intra);
     for (const m of group) Object.assign(m, move);
     if (!price_vs_news) continue;
     const indicators = group.map(({ indicator, actual, consensus, surprise_z, unit }) => ({ indicator, actual, consensus, surprise_z, unit }));
@@ -237,7 +252,7 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
   const fromMacro = instants[Math.max(0, last - cfg.macro.recentSessions)];
   const macroNow = Object.fromEntries(cfg.currencies.map(c => [c, macroContext(S.macro, c, fromMacro, T, cfg)]));
   const macroAlerts = Object.fromEntries(cfg.currencies.map(c => [c,
-    macroEventReactions(macroNow[c], allPrices, dates, last, cfg, T)]));
+    macroEventReactions(macroNow[c], allPrices, dates, last, cfg, T, S.macroIntraday || [])]));
   const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T) : null;
   const cards = [], signals = [];
   for (const [b, q] of pairsOf(cfg)) {

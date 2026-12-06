@@ -126,6 +126,25 @@
     "attribution": "Fuente: BCRP",
     "nota": "Nello storico BCRP manca l'ora di prima pubblicazione. Il modello stima tre giorni dal lunedì al venerdì, a fine giornata di Lima. Dal primo scarico completo registra quando ogni nuova quotazione arriva."
   },
+  "dukascopy": {
+    "provider": "Dukascopy Bank (archivio storico)",
+    "nota": "Gratis e senza chiave tramite dukascopy-node; prezzi bid Dukascopy, non del broker. Il datafeed è dietro un WAF superato con Chrome headless: se fallisce, il generatore prosegue e lo segnala in Fonti.",
+    "copper": {
+      "instrument": "coppercmdusd",
+      "id": "ctx.COPPER",
+      "label": "Rame (COPPER.CMD/USD)",
+      "publish": {
+        "time": "01:00",
+        "tz": "UTC",
+        "dayOffset": 1
+      }
+    },
+    "intraday": {
+      "afterMin": 30,
+      "beforeMin": 30,
+      "maxDays": 10
+    }
+  },
   "cot": {
     "provider": "CFTC",
     "dataset": "6dca-aqww",

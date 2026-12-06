@@ -89,7 +89,7 @@ export function warnings(card, h, dir, cfg) {
     const side = m.ccy === card.base ? dir : -dir, withUs = Math.sign(m.reaction_ru) === side;
     const what = m.price_vs_news === 'cattiva_notizia_prezzo_buono' ? 'cattiva notizia, prezzo buono' : 'buona notizia, prezzo cattivo';
     const details = m.indicators.map(x => `${x.indicator} ${x.actual} contro ${x.consensus ?? 'n.d.'}${x.unit ? ' ' + x.unit : ''}${x.surprise_z != null ? ' (' + x.surprise_z + 'σ)' : ''}`).join(', ');
-    W.push({ k: 'prezzo_vs_notizia', t: `${m.ccy} · ${what}. ${details}. Tra i fixing del ${m.reaction_from} e del ${m.reaction_to} il paniere di ${m.reaction_pairs} coppie si è mosso di ${m.reaction_ru > 0 ? '+' : ''}${m.reaction_ru} range, ${withUs ? 'a favore della tesi' : 'contro la tesi'}.` });
+    W.push({ k: 'prezzo_vs_notizia', t: `${m.ccy} · ${what}. ${details}. ${m.reaction_window?.includes('minuti') ? `Nei ${m.reaction_window} dopo l’annuncio il paniere di ${m.reaction_pairs} coppie si è mosso di ${m.reaction_ru > 0 ? '+' : ''}${m.reaction_ru} range giornalieri (Dukascopy)` : `Tra i fixing del ${m.reaction_from} e del ${m.reaction_to} il paniere di ${m.reaction_pairs} coppie si è mosso di ${m.reaction_ru > 0 ? '+' : ''}${m.reaction_ru} range`}, ${withUs ? 'a favore della tesi' : 'contro la tesi'}.` });
   }
   const rt = card.retail, cb = card.cot?.[card.base], cq = card.cot?.[card.quote];
   if (rt?.long_pct != null && (cb || cq)) {

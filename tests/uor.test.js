@@ -126,3 +126,30 @@ test('dislocazione: di default solo il differenziale tassi', async () => {
   assert.deepEqual(pairDrivers('AUD', 'CAD', [1], ctx).map(d => d.name), ['tassi']);
   assert.deepEqual(pairDrivers('AUD', 'CAD', [1], ctx, true).map(d => d.name), ['tassi', 'petrolio', 'S&P 500', 'oro']);
 });
+
+// ---- Dukascopy ----
+import { prePost, intradayReaction, dailyCloses } from '../src/dukascopy.js';
+test('Dukascopy: prezzo prima e 30 minuti dopo l’annuncio', () => {
+  const t = Date.parse('2026-12-04T13:30:00Z'), bs = [];
+  for (let k = -6; k < 12; k++) bs.push({ t: t + k * 300e3, close: 1 + k * 0.001 });
+  const pp = prePost(bs, t, 30);
+  assert.equal(pp.pre, 1 - 0.001); assert.equal(pp.post, 1 + 0.005); assert.equal(pp.post_t, '2026-12-04T14:00:00.000Z');
+  assert.equal(prePost(bs.slice(0, 7), t, 30), null);
+});
+test('Dukascopy: reazione con segno per la valuta, coppie invertite', async () => {
+  const t = Date.parse('2026-12-04T13:30:00Z');
+  const fetcher = async ({ instrument, from }) => Array.from({ length: 18 }, (_, k) => ({ timestamp: from + k * 300e3, close: from + k * 300e3 < t ? 1 : 1.01 }));
+  const r = await intradayReaction('USD', '2026-12-04T13:30:00Z', ['USD', 'EUR', 'JPY'], { fetcher });
+  const eur = r.pairs.find(p => p.pair === 'EURUSD'), jpy = r.pairs.find(p => p.pair === 'USDJPY');
+  assert.ok(eur.ret_pct < 0, 'EURUSD sale = USD si indebolisce'); assert.ok(jpy.ret_pct > 0);
+  const d = await dailyCloses('coppercmdusd', '2026-01-01', '2026-01-03', async () => [{ timestamp: Date.parse('2026-01-02T00:00:00Z'), close: 5.1 }]);
+  assert.deepEqual(d, [{ d: '2026-01-02', v: 5.1 }]);
+});
+test('reazione intraday: cattiva notizia, prezzo buono a 30 minuti', () => {
+  const dates = Array.from({ length: 300 }, (_, i) => new Date(Date.UTC(2025, 0, 1) + i * 864e5).toISOString().slice(0, 10));
+  const price = dates.map((_, i) => 1 + 0.003 * Math.sin(i));
+  const m = { ccy: 'USD', tone: 'dovish', surprise_z: -2, time_utc: dates[299] + 'T13:30:00.000Z' };
+  const intra = { ccy: 'USD', after_min: 30, pairs: [{ pair: 'EURUSD', ret_pct: 0.15, pre_t: 'a', post_t: 'b' }] };
+  const r = macroReaction(m, [{ b: 'EUR', q: 'USD', price }], dates, 299, cfgD, null, { ...intra, pairs: [{ ...intra.pairs[0], ret_pct: 0.3 }] });
+  assert.equal(r.reaction_window, '30 minuti'); assert.ok(r.reaction_ru > 0.25); assert.equal(r.price_vs_news, 'cattiva_notizia_prezzo_buono');
+});

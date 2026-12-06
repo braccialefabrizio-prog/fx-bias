@@ -1,4 +1,5 @@
 // Percorso completo: import CSV -> download fonti -> archivio -> motore -> backtest -> file della dashboard.
+import { intradayReaction } from './dukascopy.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, DATA, readJson, writeJson, mergeSeries, mergeRecords, loadSeries, listSeries, loadRecords } from './store.js';
@@ -21,6 +22,26 @@ const OUT = process.env.FXB_SITE_OUT ? path.resolve(process.env.FXB_SITE_OUT) : 
 const now = process.env.FXB_NOW || new Date().toISOString();
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
+/** Finestre intraday Dukascopy attorno ai dati macro già usciti (effettivo noto) negli ultimi giorni, una sola volta per annuncio. */
+async function fetchMacroIntraday(cfg, src, { now, log }) {
+  const conf = src.dukascopy?.intraday; if (!conf) return { source: 'Dukascopy intraday', status: 'non configurato' };
+  const have = new Set(loadRecords('macro_intraday').map(r => `${r.ccy}|${r.time_utc}`)), todo = new Map();
+  const nowMs = Date.parse(now), minMs = nowMs - conf.maxDays * 864e5;
+  for (const m of loadRecords('macro')) {
+    const t = Date.parse(m.time_utc); if (!Number.isFinite(t) || m.actual == null || t < minMs || t + (conf.afterMin + 30) * 60e3 > nowMs) continue;
+    const key = `${m.ccy}|${new Date(t).toISOString()}`; if (!have.has(key)) todo.set(key, m);
+  }
+  if (!todo.size) return { source: 'Dukascopy intraday', status: 'ok', message: 'nessun annuncio nuovo da misurare' };
+  const got = [], errors = [];
+  for (const m of todo.values()) {
+    try { const r = await intradayReaction(m.ccy, m.time_utc, cfg.currencies, conf); if (r.pairs.length) got.push({ ...r, fetched_at: new Date().toISOString() }); else errors.push(`${m.ccy} ${m.time_utc}: nessuna barra`); }
+    catch (e) { errors.push(`${m.ccy} ${m.time_utc}: ${String(e.message || e).slice(0, 120)}`); }
+  }
+  if (got.length) mergeRecords('macro_intraday', got, r => `${r.ccy}|${r.time_utc}`);
+  log('Dukascopy intraday', got.length, 'annunci misurati', errors.length ? 'errori ' + errors.length : '');
+  return { source: 'Dukascopy intraday', status: errors.length && !got.length ? 'errore' : 'ok', rows: got.length, message: errors.length ? errors.join(' · ').slice(0, 300) : `${got.length} annunci misurati a ${conf.afterMin} minuti` };
+}
+
 export async function main() {
   const env = process.env;
   const run = env.GITHUB_RUN_ID ? { id: env.GITHUB_RUN_ID, url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`, event: env.GITHUB_EVENT_NAME, attempt: env.GITHUB_RUN_ATTEMPT } : null;
@@ -39,7 +60,9 @@ export async function main() {
     }
     const gold = loadSeries('ctx.GOLD');
     const goldStart = gold?.meta.bcrpHistoryFrom && gold.obs.length ? addDays(gold.obs.at(-1).d, -30) : null;
-    const got = await fetchAll(cfg, src, { start, yieldStarts, goldStart, log });
+    const copper = loadSeries('ctx.COPPER'), copperDuka = copper?.meta?.source?.startsWith('Dukascopy');
+    const copperStart = copperDuka && copper.obs.length ? addDays(copper.obs.at(-1).d, -30) : src.history_start;
+    const got = await fetchAll(cfg, src, { start, yieldStarts, goldStart, copperStart, log });
     health.merge = [];
     const received = new Date().toISOString();
     for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, s.id.startsWith('ctx.') ? received : now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }
@@ -52,13 +75,14 @@ export async function main() {
     if (got.retail.length) mergeRecords('retail', got.retail, r => `${r.pair}|${r.time_utc}`);
     health.sources = got.health;
     health.sources.push(await fetchBankViews(src.bank_views, http, log));
+    health.sources.push(await fetchMacroIntraday(cfg, src, { now, log }));
   } else health.sources = readJson(path.join(OUT, 'health.json'), {}).sources || [{ source: 'download', status: 'non eseguito', message: 'run offline' }];
 
   const REP = loadReports();
   const cot = loadRecords('cot').map(record => ({
     ...record, available_at: src.cot.publishOverrides[record.report_date] || record.available_at
   }));
-  const S = { series: {}, cot, events: loadRecords('events'), macro: loadRecords('macro'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
+  const S = { series: {}, cot, events: loadRecords('events'), macro: loadRecords('macro'), macroIntraday: loadRecords('macro_intraday'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
   health.reports = { count: REP.reports.length, banks: [...new Set(REP.reports.map(r => r.bank))], last: REP.reports.map(r => ({ bank: r.bank, series: r.series, date: r.date, url: r.url, retrieved_at: r.retrieved_at, ideas: (r.ideas || []).length })).slice(-12).reverse(), errors: REP.errors };
   for (const id of listSeries()) {
     const series = loadSeries(id);
