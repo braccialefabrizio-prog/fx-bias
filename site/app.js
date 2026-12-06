@@ -284,7 +284,7 @@ async function viewSources() {
 /* ---------- validazione ---------- */
 async function viewBacktest(L) {
   const B = await get('data/backtest.json');
-  const VN = { rates: 'Solo tassi', cot: '+ COT', retail: '+ retail', macro: '+ macro' }, MN = { proxy2y: 'Proxy 2y', ois: 'OIS' };
+  const VN = { rates: 'Solo tassi', cot: '+ COT', retail: '+ retail', macro: '+ macro' }, MN = { proxy2y: 'Proxy 2y', ois: 'Breve 1 anno' };
   const pairs = [...new Set(B.detail.map(d => d.pair))];
   const sel = state.btPair || '';
   const det = B.detail.filter(d => !sel || d.pair === sel);
@@ -403,7 +403,7 @@ function quadro(L, h) {
     </a>`;
   };
   return `<h2>Quadro a ${h} sedute</h2>
-  <p class="qlegend">La griglia confronta tassi (OIS o proxy a 2 anni), flussi, ritorno alla media, shock dei tassi, dislocazione dai driver e COT. Per ogni coppia mostra la strategia ammessa con lo score più alto nel regime attuale. L’edge include spread e swap stimati. La selezione richiede almeno 30 segnali e un edge positivo sia nel regime aggregato sia nel campione aggregato dal 2021. Le stelle riassumono fondamentali, prezzo e cross-asset, posizionamento ed edge storico. Un evento chiave riduce il punteggio. Il modello assegna fino a quattro stelle. La quinta è riservata alla tua lettura del grafico.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE con i tassi della sera precedente.</b>' : ''}</p>
+  <p class="qlegend">La griglia confronta tassi (a breve a 1 anno o a 2 anni), flussi, ritorno alla media, shock dei tassi, dislocazione dai driver e COT. Per ogni coppia mostra la strategia ammessa con lo score più alto nel regime attuale. L’edge include spread e swap stimati. La selezione richiede almeno 30 segnali e un edge positivo sia nel regime aggregato sia nel campione aggregato dal 2021. Le stelle riassumono fondamentali, prezzo e cross-asset, posizionamento ed edge storico. Un evento chiave riduce il punteggio. Il modello assegna fino a quattro stelle. La quinta è riservata alla tua lettura del grafico.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE con i tassi della sera precedente.</b>' : ''}</p>
   ${rows.length ? `<div class="qd">${rows.map(card).join('')}</div>` : '<p class="qnone">Nessuna coppia con un bias direzionale su questo orizzonte.</p>'}
   <p class="qnone"><b>Non operative</b> (nessuna strategia con edge nel regime attuale): ${none.map(r => `<a href="#${r.pair}">${fmtPair(r.pair)}</a>`).join(', ') || 'nessuna'}${na.length ? ` · <b>dati insufficienti:</b> ${na.map(r => fmtPair(r.pair)).join(', ')}` : ''}</p>`;
 }

@@ -98,6 +98,119 @@
       }
     }
   },
+  "front1y": {
+    "_nota": "Tassi a breve a circa 1 anno: OIS dove la banca centrale pubblica la curva (GBP, AUD), altrimenti titoli di Stato o bill a 1 anno. Riassumono le mosse attese della banca centrale nei prossimi 12 mesi. Alimentano il metodo 'ois' (preferito quando disponibile per entrambe le valute).",
+    "USD": {
+      "provider": "FRED",
+      "series": "DGS1",
+      "label": "Treasury a scadenza costante 1 anno",
+      "verifica": "live",
+      "publish": {
+        "time": "16:15",
+        "tz": "America/New_York",
+        "dayOffset": 1
+      }
+    },
+    "EUR": {
+      "provider": "ECB_YC",
+      "series": "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_1Y",
+      "label": "curva AAA area euro (BCE), 1 anno",
+      "verifica": "formato documentato",
+      "publish": {
+        "time": "12:00",
+        "tz": "Europe/Berlin",
+        "dayOffset": 1
+      }
+    },
+    "GBP": {
+      "provider": "BOE",
+      "curve": "ois",
+      "tenor": 1,
+      "label": "curva OIS SONIA spot, 1 anno",
+      "verifica": "formato documentato",
+      "publish": {
+        "time": "12:00",
+        "tz": "Europe/London",
+        "dayOffset": 1
+      }
+    },
+    "JPY": {
+      "provider": "MOF",
+      "column": "1Y",
+      "label": "JGB 1 anno",
+      "verifica": "formato documentato",
+      "publish": {
+        "time": "18:00",
+        "tz": "Asia/Tokyo",
+        "dayOffset": 0
+      }
+    },
+    "CHF": {
+      "provider": "SNB",
+      "cube": "rendeiduebd",
+      "tenor": "1J",
+      "label": "curva spot della Confederazione, 1 anno",
+      "verifica": "formato documentato",
+      "publish": {
+        "time": "12:00",
+        "tz": "Europe/Zurich",
+        "dayOffset": 1
+      }
+    },
+    "CAD": {
+      "provider": "BOC",
+      "series": "V80691346",
+      "label": "Treasury bill 1 anno",
+      "verifica": "formato documentato",
+      "publish": {
+        "time": "18:00",
+        "tz": "America/Toronto",
+        "dayOffset": 0
+      }
+    },
+    "AUD": {
+      "provider": "RBA_F1",
+      "prefer": [
+        [
+          "overnight indexed swap",
+          "6 month"
+        ],
+        [
+          "overnight indexed swap",
+          "3 month"
+        ],
+        [
+          "bank accepted bills",
+          "180"
+        ],
+        [
+          "treasury notes",
+          "180"
+        ]
+      ],
+      "label": "tabella F1: OIS 6 mesi (o la prima alternativa attiva)",
+      "verifica": "formato documentato",
+      "publish": {
+        "time": "10:00",
+        "tz": "Australia/Sydney",
+        "dayOffset": 1
+      }
+    },
+    "NZD": {
+      "provider": "RBNZ",
+      "series": "",
+      "years": 1,
+      "url": "https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close.xlsx",
+      "archive": "https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close-1985-2017.xlsx",
+      "label": "B2 Daily close, titolo di Stato a 1 anno",
+      "verifica": "formato documentato",
+      "publish": {
+        "time": "15:00",
+        "tz": "Pacific/Auckland",
+        "dayOffset": 1
+      }
+    }
+  },
   "fred_context": {
     "SP500": {
       "unit": "punti indice",

@@ -59,12 +59,17 @@ export async function main() {
       const last = loadSeries('y2.' + c)?.obs.at(-1)?.d;
       yieldStarts[c] = last ? addDays(last, -30) : src.history_start;
     }
+    const frontStarts = {};
+    for (const c of Object.keys(src.front1y || {}).filter(k => !k.startsWith('_'))) {
+      const last = loadSeries('ois.' + c)?.obs.at(-1)?.d;
+      frontStarts[c] = last ? addDays(last, -30) : src.history_start;
+    }
     const gold = loadSeries('ctx.GOLD');
     const goldStart = gold?.meta.bcrpHistoryFrom && gold.obs.length ? addDays(gold.obs.at(-1).d, -30) : null;
     const copper = loadSeries('ctx.COPPER'), copperDuka = copper?.meta?.source?.startsWith('Dukascopy');
     const copperStart = copperDuka && copper.obs.length ? addDays(copper.obs.at(-1).d, -30) : src.history_start;
     const tffLast = loadRecords('cot_tff').map(r => r.report_date).sort().at(-1), tffStart = tffLast ? addDays(tffLast, -35) : src.history_start;
-    const got = await fetchAll(cfg, src, { start, yieldStarts, goldStart, copperStart, tffStart, log });
+    const got = await fetchAll(cfg, src, { start, yieldStarts, frontStarts, goldStart, copperStart, tffStart, log });
     health.merge = [];
     const received = new Date().toISOString();
     for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, s.id.startsWith('ctx.') ? received : now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }

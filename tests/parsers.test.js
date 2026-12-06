@@ -93,3 +93,16 @@ test('COT: il report del Thanksgiving rimane indisponibile fino alla pubblicazio
   const [report] = parseCftc([{ cftc_contract_market_code: '099741', report_date_as_yyyy_mm_dd: '2026-11-24' }], config.cot.contracts, config.cot.publish, config.cot.publishOverrides);
   assert.equal(report.available_at, '2026-11-30T20:30:00.000Z');
 });
+
+test('tassi a breve: RBA F1 sceglie la prima colonna attiva, MOF 1Y, BoE 1 anno', async () => {
+  const { parseRbaF1, parseMof } = await import('../src/sources.js');
+  const csv = ['F1 INTEREST RATES', 'Title,Cash Rate Target,Australian Dollar Overnight Indexed Swap Rate 6 months,Bank Accepted Bills 180 days',
+    'Series ID,FIRMMCRT,FIRMMOIS6,FIRMMBAB180', '01-Dec-2026,3.60,,3.80', '02-Dec-2026,3.60,,3.81'].join('\n');
+  const r = parseRbaF1(csv, [['overnight indexed swap', '6 month'], ['bank accepted bills', '180']]);
+  assert.deepEqual(r.map(x => x.v), [3.8, 3.81]); assert.match(r.column.how, /Bank Accepted Bills/);
+  assert.throws(() => parseRbaF1(csv, [['treasury notes']]), /nessuna colonna/);
+  const mof = 'Interest Rate\nDate,1Y,2Y\n2026/11/24,0.9,1.783\n';
+  assert.deepEqual(parseMof(mof, '1Y'), [{ d: '2026-11-24', v: 0.9 }]);
+  const { boeSpot2y } = await import('../src/sovereign-yields.js');
+  assert.deepEqual(boeSpot2y([['Years', 0.5, 1, 2, 3], ['2026-11-25', 3.9, 3.8, 3.7, 3.6]], 1), [{ d: '2026-11-25', v: 3.8 }]);
+});

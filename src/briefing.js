@@ -88,7 +88,7 @@ function rationale(c, h, k) {
   }
   if (k.strategy !== 'proxy2y' && k.strategy !== 'ois') return `La griglia seleziona ${k.label} a favore di ${favored} rispetto a ${other}.`;
   const d = c.horizons[h].delta, change = Number.isFinite(d) ? ` di ${number(Math.abs(d), 1)} punti base` : '';
-  const instrument = k.strategy === 'ois' ? 'curva OIS' : 'rendimenti governativi a 2 anni usati come proxy';
+  const instrument = k.strategy === 'ois' ? 'tassi a breve a 1 anno (OIS dove disponibile)' : 'rendimenti governativi a 2 anni usati come proxy';
   return `Il differenziale ${c.base} meno ${c.quote} si è ${k.dir > 0 ? 'alzato' : 'ridotto'}${change} in ${h} sedute (${instrument}). Questo movimento sostiene ${k.dir > 0 ? c.base : c.quote} nella lettura del modello.`;
 }
 function marketContext(c, h, macro) {

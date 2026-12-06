@@ -80,10 +80,10 @@ export async function fetchGold(g, from, today, read = http) {
 }
 export function parseFredApi(json) { return (json.observations || []).map(o => ({ d: o.date, v: toNum(o.value) })); }
 export function parseBoc(json, id) { return (json.observations || []).map(o => ({ d: o.d, v: toNum(o[id]?.v) })); }
-export function parseMof(text) {
+export function parseMof(text, column = '2Y') {
   const rows = parseCsv(text, ','); const hi = rows.findIndex(r => /^date$/i.test(r[0]?.trim()));
   if (hi < 0) throw new Error('MOF: intestazione non trovata');
-  const c2 = rows[hi].findIndex(x => x.trim() === '2Y');
+  const c2 = rows[hi].findIndex(x => x.trim() === column); if (c2 < 0) throw new Error('MOF: colonna ' + column + ' assente');
   return rows.slice(hi + 1).map(r => ({ d: isoFromSlash(r[0]), v: toNum(r[c2]) }));
 }
 export function parseRba(text, id) {
@@ -91,6 +91,27 @@ export function parseRba(text, id) {
   if (si < 0) throw new Error('RBA: riga Series ID non trovata');
   const c = rows[si].findIndex(x => x.trim() === id); if (c < 0) throw new Error('RBA: serie ' + id + ' assente');
   return rows.slice(si + 1).map(r => ({ d: isoFromDMonY(r[0]), v: toNum(r[c]) }));
+}
+/**
+ * RBA F1 (mercato monetario, giornaliera): sceglie la prima colonna, in ordine di preferenza, il cui titolo contiene tutte le parole
+ * indicate e che ha un valore negli ultimi 30 giorni. Così un cambio di codice o una serie sospesa non rompono il download.
+ */
+export function parseRbaF1(text, prefs) {
+  const rows = parseCsv(text, ','), ti = rows.findIndex(r => /^title$/i.test(r[0]?.trim())), si = rows.findIndex(r => /^series id$/i.test(r[0]?.trim()));
+  if (ti < 0 || si < 0) throw new Error('RBA F1: righe Title/Series ID non trovate');
+  const data = rows.slice(si + 1).map(r => ({ d: isoFromDMonY(r[0]), r })).filter(x => x.d);
+  const lastDay = data.map(x => x.d).sort().at(-1), recentFrom = lastDay ? addDays(lastDay, -30) : '';
+  for (const words of prefs) {
+    for (let c = 1; c < rows[ti].length; c++) {
+      const title = rows[ti][c] || '';
+      if (!words.every(w => title.toLowerCase().includes(w.toLowerCase()))) continue;
+      const out = data.map(x => ({ d: x.d, v: toNum(x.r[c]) })).filter(x => x.v != null);
+      if (!out.some(x => x.d >= recentFrom)) continue;
+      out.column = { how: `${title.trim()} (${rows[si][c]?.trim()})` };
+      return out;
+    }
+  }
+  throw new Error('RBA F1: nessuna colonna attiva tra ' + prefs.map(p => p.join(' ')).join(' | '));
 }
 export function parseSnb(text, dim) {
   const rows = parseCsv(text, ';'); const hi = rows.findIndex(r => /^date$/i.test(r[0]?.trim()));
@@ -101,23 +122,23 @@ export function parseBoe(text, code) {
   const rows = csvObjects(text, ',');
   return rows.map(r => ({ d: isoFromDMonY(r.DATE), v: toNum(r[code]) }));
 }
-export async function parseRbnz(buf, id) {
+export async function parseRbnz(buf, id, years = 2) {
   const XLSX = (await import('xlsx')).default;
   const wb = XLSX.read(buf, { type: 'buffer', cellDates: true });
   const ws = wb.Sheets.Data || wb.Sheets[wb.SheetNames[0]];
-  return rbnzFromRows(XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null }), id);
+  return rbnzFromRows(XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null }), id, years);
 }
 /** Tabella B2: cerca la colonna per codice serie; se manca, per intestazione "2 year" sotto i titoli di Stato. */
-export function rbnzFromRows(rows, id) {
+export function rbnzFromRows(rows, id, years = 2) {
   const si = rows.findIndex(r => /series id/i.test(String(r?.[0] ?? '')));
   if (si < 0) throw new Error('RBNZ: riga Series Id non trovata');
-  let c = rows[si].findIndex(x => String(x ?? '').trim() === id), how = 'codice ' + id;
+  let c = id ? rows[si].findIndex(x => String(x ?? '').trim() === id) : -1, how = 'codice ' + id;
   const head = rows.slice(0, si).map(r => { const out = []; let last = ''; for (let k = 0; k < (r?.length || 0); k++) { const v = String(r[k] ?? '').trim(); if (v) last = v; out.push(k ? last : v); } return out; });
   if (c < 0) {
     const width = rows[si].length;
     for (let k = 1; k < width; k++) {
       const txt = head.map(r => r[k] || '').join(' | ');
-      if (/government bond/i.test(txt) && /(^|\|)\s*2\s*-?\s*y(ea)?rs?\b/i.test(txt)) { c = k; how = `intestazione "${txt}" (codice ${rows[si][k]})`; break; }
+      if (/government bond/i.test(txt) && new RegExp(`(^|\\|)\\s*${years}\\s*-?\\s*y(ea)?rs?\\b`, 'i').test(txt)) { c = k; how = `intestazione "${txt}" (codice ${rows[si][k]})`; break; }
     }
   }
   if (c < 0) { const cand = rows[si].map((x, k) => k && /2/.test(head.map(r => r[k] || '').join(' ')) ? `${x}: ${head.map(r => r[k] || '').filter(Boolean).join(' / ')}` : null).filter(Boolean).slice(0, 12); throw new Error('RBNZ: colonna 2 anni non trovata. Candidati: ' + cand.join(' ; ')); }
@@ -162,7 +183,7 @@ export function parseMyfxbook(json, fetchedAt) {
 }
 
 /* ---------- download ---------- */
-export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = null, copperStart = null, tffStart = null, dukaFetcher = null, env = process.env, log = console.log }) {
+export async function fetchAll(cfg, src, { start, yieldStarts = {}, frontStarts = {}, goldStart = null, copperStart = null, tffStart = null, dukaFetcher = null, env = process.env, log = console.log }) {
   const out = { series: [], cot: [], cotTff: [], events: [], retail: [], health: [] };
   const ok = (name, info) => out.health.push({ source: name, status: 'ok', ...info });
   const ko = (name, e, extra = {}) => { out.health.push({ source: name, status: 'errore', message: String(e.message || e).slice(0, 300), ...extra }); log('ERRORE', name, e.message); };
@@ -178,11 +199,14 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = 
     ok('BCE cambi', { rows: rows.length, last: rows.at(-1)?.d });
   } catch (e) { ko('BCE cambi', e); }
 
-  // Rendimenti a 2 anni
-  for (const [c, s] of Object.entries(src.yields2y)) {
-    const name = `${s.provider} 2y ${c}`;
+  // Rendimenti a 2 anni (proxy2y) e tassi a breve a circa 1 anno (metodo "ois": OIS dove la banca centrale lo pubblica,
+  // altrimenti titoli di Stato o bill a 1 anno). Stessi fornitori, scadenza diversa.
+  const blocks = [{ key: 'yields2y', prefix: 'y2.', tag: '2y', starts: yieldStarts, fallback: 'import CSV yields_2y', desc: c => `Rendimento governativo 2 anni ${c}`, proxy: true },
+    { key: 'front1y', prefix: 'ois.', tag: 'breve', starts: frontStarts, fallback: 'import CSV ois', desc: c => `Tasso a breve (circa 1 anno) ${c}`, proxy: false }];
+  for (const B of blocks) for (const [c, s] of Object.entries(src[B.key] || {}).filter(([k]) => !k.startsWith('_'))) {
+    const name = `${s.provider} ${B.tag} ${c}`;
     try {
-      const from = yieldStarts[c] || start;
+      const from = B.starts[c] || start;
       const today = fetchedAt.slice(0, 10);
       let rows;
       if (s.provider === 'FRED') rows = await fred(s.series, from, env);
@@ -190,27 +214,28 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, goldStart = 
       else if (s.provider === 'BOC') rows = parseBoc(await http(`https://www.bankofcanada.ca/valet/observations/${s.series}/json?start_date=${from}`, { as: 'json' }), s.series);
       else if (s.provider === 'MOF') {
         const base = 'https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/';
-        const history = from < addDays(today, -45) ? parseMof(await http(base + 'historical/jgbcme_all.csv')) : [];
-        const recent = parseMof(await http(base + 'jgbcme.csv'));
+        const history = from < addDays(today, -45) ? parseMof(await http(base + 'historical/jgbcme_all.csv'), s.column || '2Y') : [];
+        const recent = parseMof(await http(base + 'jgbcme.csv'), s.column || '2Y');
         rows = [...new Map([...history, ...recent].filter(r => r.d && r.v != null).map(r => [r.d, r])).values()];
       }
       else if (s.provider === 'RBA') rows = parseRba(await http('https://www.rba.gov.au/statistics/tables/csv/f2-data.csv'), s.series);
-      else if (s.provider === 'SNB') rows = await snbYields(http, s.cube, from);
-      else if (s.provider === 'BOE') rows = await boeYields(http, from, today);
+      else if (s.provider === 'RBA_F1') rows = parseRbaF1(await http('https://www.rba.gov.au/statistics/tables/csv/f1-data.csv'), s.prefer);
+      else if (s.provider === 'SNB') rows = await snbYields(http, s.cube, from, s.tenor || '2J');
+      else if (s.provider === 'BOE') rows = await boeYields(http, from, today, { curve: s.curve || 'nominal', tenor: s.tenor || 2 });
       else if (s.provider === 'RBNZ') {
-        rows = await parseRbnz(await http(s.url, { as: 'buf' }), s.series);
+        rows = await parseRbnz(await http(s.url, { as: 'buf' }), s.series, s.years || 2);
         if (from < '2018-01-01') {
           try {
-            const history = await parseRbnz(await http(s.archive, { as: 'buf' }), s.series);
+            const history = await parseRbnz(await http(s.archive, { as: 'buf' }), s.series, s.years || 2);
             rows.unshift(...history.filter(r => r.d < '2018-01-01'));
           } catch (e) { log('RBNZ archivio 1985–2017', e.message); }
         }
       }
       const col = rows.column; rows = rows.filter(r => r.d && r.d >= from && r.v != null).sort((a, b) => a.d.localeCompare(b.d)); rows.column = col;
       if (!rows.some(r => r.v != null)) throw new Error('nessun valore numerico');
-      out.series.push({ id: `y2.${c}`, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: `Rendimento governativo 2 anni ${c}`, proxy: true, verifica: s.verifica }, obs: withAvail(rows, s.publish) });
+      out.series.push({ id: B.prefix + c, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: B.desc(c), proxy: B.proxy, verifica: s.verifica }, obs: withAvail(rows, s.publish) });
       ok(name, { rows: rows.length, last: rows.at(-1)?.d, ...(rows.column ? { message: 'colonna usata: ' + rows.column.how } : {}) });
-    } catch (e) { ko(name, e, { fallback: 'import CSV yields_2y' }); }
+    } catch (e) { ko(name, e, { fallback: B.fallback }); }
   }
 
   // Contesto: azionario, volatilità, petrolio (FRED)

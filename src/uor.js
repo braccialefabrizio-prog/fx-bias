@@ -156,7 +156,7 @@ export function meanRevSignal(price, i, h, cfg, D = null) {
   const r5 = roney(price, i, 5, cfg.uor.riskLookback);
   return r5 != null && Math.abs(r5) >= cfg.uor.mrMin ? -Math.sign(r5) : 0;
 }
-export const STRATEGY_LABEL = { proxy2y: 'Tassi (proxy 2y)', ois: 'Tassi (OIS)', flussi: 'Flussi', media: 'Ritorno alla media', shock: 'Shock dei tassi', disloc: 'Dislocazione dai driver', cot: 'COT da seguire' };
+export const STRATEGY_LABEL = { proxy2y: 'Tassi (proxy 2y)', ois: 'Tassi a breve (1 anno)', flussi: 'Flussi', media: 'Ritorno alla media', shock: 'Shock dei tassi', disloc: 'Dislocazione dai driver', cot: 'COT da seguire' };
 
 /* ---------- strategie da The Art of Currency Trading (B. Donnelly) ---------- */
 /** Shock dei tassi (regola 9: le sorprese delle banche centrali si seguono): variazione del differenziale in un giorno oltre shockZ

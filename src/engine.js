@@ -468,7 +468,7 @@ export function buildCard(o) {
   const upd = method ? [o.A[method][b].d[o.last], o.A[method][q].d[o.last]].filter(Boolean).sort()[0] : null;
   const chartStart = Math.max(0, o.last - 259), chartEnd = o.last + 1;
   const chart = { dates: o.dates.slice(chartStart, chartEnd), price: o.price.slice(chartStart, chartEnd).map(v => v == null ? null : +v.toPrecision(6)), D: o.Dser.slice(chartStart, chartEnd).map(v => v == null ? null : round(v, 1)) };
-  return { pair, base: b, quote: q, method, method_label: method === 'ois' ? 'OIS 6m forward' : method === 'proxy2y' ? 'Proxy rendimenti governativi a 2 anni' : null,
+  return { pair, base: b, quote: q, method, method_label: method === 'ois' ? 'Tassi a breve (1 anno)' : method === 'proxy2y' ? 'Proxy rendimenti governativi a 2 anni' : null,
     horizons: H, divergent: !!(d1 && d2 && d1 !== d2), why, changed, supports, doubts, context, missing, events: evs, weaken, invalid, amt: a, amt_text: amtText,
     driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, cot_tff: o.tff ? { [b]: o.tff[b], [q]: o.tff[q] } : null, month_end: o.monthEnd && (b === 'USD' || q === 'USD') ? o.monthEnd : null, retail: rt, chart,
     macro_react: [...(o.macroAlerts?.[b] || []), ...(o.macroAlerts?.[q] || [])] };

@@ -1,6 +1,6 @@
 {
   "_nota": "Parametri del modello. Finestre e soglie sono IPOTESI da verificare nel backtest: cambiarle qui crea una nuova versione del modello (aggiorna 'version').",
-  "version": "rates-v1.5-disloc-tassi",
+  "version": "rates-v1.6-breve-1y",
   "currencies": ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD"],
   "pairOrder": ["EUR", "GBP", "AUD", "NZD", "USD", "CAD", "CHF", "JPY"],
   "horizons": [5, 20],
