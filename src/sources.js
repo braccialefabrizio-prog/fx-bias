@@ -97,6 +97,7 @@ export function parseRba(text, id) {
  * indicate e che ha un valore negli ultimi 30 giorni. Così un cambio di codice o una serie sospesa non rompono il download.
  */
 export function parseRbaF1(text, prefs) {
+  const match = (title, words) => words.every(w => new RegExp(w, 'i').test(title));
   const rows = parseCsv(text, ','), ti = rows.findIndex(r => /^title$/i.test(r[0]?.trim())), si = rows.findIndex(r => /^series id$/i.test(r[0]?.trim()));
   if (ti < 0 || si < 0) throw new Error('RBA F1: righe Title/Series ID non trovate');
   const data = rows.slice(si + 1).map(r => ({ d: isoFromDMonY(r[0]), r })).filter(x => x.d);
@@ -104,14 +105,15 @@ export function parseRbaF1(text, prefs) {
   for (const words of prefs) {
     for (let c = 1; c < rows[ti].length; c++) {
       const title = rows[ti][c] || '';
-      if (!words.every(w => title.toLowerCase().includes(w.toLowerCase()))) continue;
+      if (!match(title, words)) continue;
       const out = data.map(x => ({ d: x.d, v: toNum(x.r[c]) })).filter(x => x.v != null);
       if (!out.some(x => x.d >= recentFrom)) continue;
       out.column = { how: `${title.trim()} (${rows[si][c]?.trim()})` };
       return out;
     }
   }
-  throw new Error('RBA F1: nessuna colonna attiva tra ' + prefs.map(p => p.join(' ')).join(' | '));
+  const seen = rows[ti].slice(1).filter(t => /swap|bill|note|ois/i.test(t || '')).map(t => t.trim());
+  throw new Error('RBA F1: nessuna colonna attiva. Titoli disponibili: ' + (seen.join(' · ') || 'nessuno con swap/bill/note'));
 }
 export function parseSnb(text, dim) {
   const rows = parseCsv(text, ';'); const hi = rows.findIndex(r => /^date$/i.test(r[0]?.trim()));
@@ -235,7 +237,7 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, frontStarts 
       if (!rows.some(r => r.v != null)) throw new Error('nessun valore numerico');
       out.series.push({ id: B.prefix + c, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: B.desc(c), proxy: B.proxy, verifica: s.verifica }, obs: withAvail(rows, s.publish) });
       ok(name, { rows: rows.length, last: rows.at(-1)?.d, ...(rows.column ? { message: 'colonna usata: ' + rows.column.how } : {}) });
-    } catch (e) { ko(name, e, { fallback: B.fallback }); }
+    } catch (e) { ko(name, e, { fallback: s.provider === 'RBNZ' ? 'scarica hb2-daily-close.xlsx dal sito RBNZ e caricalo in data/imports' : B.fallback }); }
   }
 
   // Contesto: azionario, volatilità, petrolio (FRED)

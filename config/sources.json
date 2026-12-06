@@ -99,7 +99,7 @@
     }
   },
   "front1y": {
-    "_nota": "Tassi a breve a circa 1 anno: OIS dove la banca centrale pubblica la curva (GBP, AUD), altrimenti titoli di Stato o bill a 1 anno. Riassumono le mosse attese della banca centrale nei prossimi 12 mesi. Alimentano il metodo 'ois' (preferito quando disponibile per entrambe le valute).",
+    "_nota": "Tassi a breve a circa 1 anno: OIS dove la banca centrale pubblica la curva (GBP, AUD), altrimenti titoli di Stato o bill a 1 anno. Riassumono le mosse attese della banca centrale nei prossimi 12 mesi. Alimentano il metodo 'ois' (preferito quando disponibile per entrambe le valute). CAD resta sul 2 anni: la Bank of Canada pubblica i bill a 1 anno solo una volta a settimana. NZD: la RBNZ rifiuta i download automatici dai server; il file B2 si carica a mano in data/imports.",
     "USD": {
       "provider": "FRED",
       "series": "DGS1",
@@ -157,38 +157,31 @@
         "dayOffset": 1
       }
     },
-    "CAD": {
-      "provider": "BOC",
-      "series": "V80691346",
-      "label": "Treasury bill 1 anno",
-      "verifica": "formato documentato",
-      "publish": {
-        "time": "18:00",
-        "tz": "America/Toronto",
-        "dayOffset": 0
-      }
-    },
     "AUD": {
       "provider": "RBA_F1",
       "prefer": [
         [
-          "overnight indexed swap",
-          "6 month"
+          "overnight indexed swap|\\bois\\b",
+          "\\b6\\s*-?\\s*months?\\b|180\\s*days?"
         ],
         [
-          "overnight indexed swap",
-          "3 month"
+          "overnight indexed swap|\\bois\\b",
+          "\\b3\\s*-?\\s*months?\\b|90\\s*days?"
         ],
         [
           "bank accepted bills",
-          "180"
+          "\\b6\\s*-?\\s*months?\\b|180\\s*days?"
         ],
         [
-          "treasury notes",
-          "180"
+          "treasury note",
+          "\\b6\\s*-?\\s*months?\\b|180\\s*days?"
+        ],
+        [
+          "bank accepted bills",
+          "\\b3\\s*-?\\s*months?\\b|90\\s*days?"
         ]
       ],
-      "label": "tabella F1: OIS 6 mesi (o la prima alternativa attiva)",
+      "label": "tabella F1: OIS 6 mesi o, se assente, la prima alternativa attiva (OIS 3 mesi, bank bill 6 mesi)",
       "verifica": "formato documentato",
       "publish": {
         "time": "10:00",

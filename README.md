@@ -131,3 +131,8 @@ Il motore misura il movimento della valuta tra il fixing BCE prima dell’annunc
 ## Tassi a breve (metodo "ois")
 
 Senza curve OIS a pagamento, il metodo "ois" usa ora il tasso a breve a circa 1 anno scaricato ogni notte dalle stesse fonti ufficiali dei 2 anni: OIS dove la banca centrale pubblica la curva (GBP: curva OIS SONIA della BoE; AUD: OIS 6 mesi della tabella RBA F1, con alternative automatiche se la serie manca), altrimenti titoli di Stato o bill a 1 anno (USD Treasury 1 anno da FRED, EUR curva AAA BCE 1 anno, JPY JGB 1 anno MOF, CHF Confederazione 1 anno SNB, CAD Treasury bill 1 anno BoC, NZD titolo di Stato 1 anno RBNZ B2). Il tasso a 1 anno riassume le mosse attese della banca centrale nei prossimi 12 mesi ed è più vicino alla politica monetaria del 2 anni. Le serie sono `data/series/ois.*.json`; un import CSV OIS manuale, se usato, sovrascrive gli stessi giorni. Il motore usa questo metodo quando c'è per entrambe le valute della coppia, altrimenti il proxy a 2 anni; il backtest valuta entrambi.
+
+### Eccezioni: CAD e NZD
+
+- **CAD** resta sul proxy a 2 anni: la Bank of Canada pubblica i Treasury bill a 1 anno solo una volta a settimana, troppo poco per un segnale giornaliero.
+- **NZD**: la RBNZ rifiuta i download automatici dai server (HTTP 403), quindi senza intervento NZD non ha tassi. Scarica dal browser il file B2 Daily close (`hb2-daily-close.xlsx`, pagina Wholesale interest rates della RBNZ) e caricalo così com'è in `data/imports`: il run ricava titolo di Stato a 2 anni (`y2.NZD`) e a 1 anno (`ois.NZD`) e archivia il file. Basta ripeterlo una volta a settimana; per lo storico dal 2016 serve anche una volta il file `hb2-daily-close-1985-2017.xlsx`.

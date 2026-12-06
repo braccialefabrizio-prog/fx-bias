@@ -48,3 +48,32 @@ function apply(type, rows, now) {
   }
   return {};
 }
+
+/**
+ * File B2 della RBNZ caricato a mano (data/imports/hb2-daily*.xlsx): la RBNZ rifiuta i download automatici dai server,
+ * quindi per NZD il file si scarica dal browser e si carica nel repo. Ne ricava il titolo di Stato a 2 anni (y2.NZD)
+ * e a 1 anno (ois.NZD, tasso a breve), poi archivia il file in processed/.
+ */
+export async function ingestRbnzFiles({ now = new Date().toISOString(), log = console.log } = {}) {
+  const dir = path.join(DATA(), 'imports'), done = path.join(dir, 'processed'), report = [];
+  let files = []; try { files = fs.readdirSync(dir).filter(f => /hb2.*\.xlsx$/i.test(f)); } catch { return report; }
+  const { parseRbnz } = await import('./sources.js');
+  const avail = d => availableAt(d, { time: '15:00', tz: 'Pacific/Auckland', dayOffset: 1 });
+  for (const f of files) {
+    const buf = fs.readFileSync(path.join(dir, f)), out = { file: f, type: 'rbnz_b2', title: 'RBNZ B2 (titoli di Stato NZD)', at: now };
+    try {
+      for (const [years, id, desc] of [[2, 'y2.NZD', 'Rendimento governativo 2 anni NZD'], [1, 'ois.NZD', 'Tasso a breve (circa 1 anno) NZD']]) {
+        const rows = (await parseRbnz(buf, null, years)).filter(r => r.v != null);
+        if (!rows.length) throw new Error(`nessun valore a ${years} anni`);
+        mergeSeries(id, { source: `import RBNZ B2 (${rows.column?.how || years + ' anni'})`, unit: '% annuo', desc, proxy: years === 2, imported: true }, rows.map(r => ({ d: r.d, v: r.v, avail: avail(r.d) })), now);
+        out[`rows_${years}y`] = rows.length; out[`last_${years}y`] = rows.at(-1).d;
+      }
+      out.status = 'ok';
+    } catch (e) { out.status = 'errore'; out.message = String(e.message || e).slice(0, 300); }
+    report.push(out);
+    fs.mkdirSync(done, { recursive: true });
+    fs.renameSync(path.join(dir, f), path.join(done, now.slice(0, 10) + '_' + f));
+    log('import RBNZ', f, out.status, out.message || '');
+  }
+  return report;
+}

@@ -100,9 +100,26 @@ test('tassi a breve: RBA F1 sceglie la prima colonna attiva, MOF 1Y, BoE 1 anno'
     'Series ID,FIRMMCRT,FIRMMOIS6,FIRMMBAB180', '01-Dec-2026,3.60,,3.80', '02-Dec-2026,3.60,,3.81'].join('\n');
   const r = parseRbaF1(csv, [['overnight indexed swap', '6 month'], ['bank accepted bills', '180']]);
   assert.deepEqual(r.map(x => x.v), [3.8, 3.81]); assert.match(r.column.how, /Bank Accepted Bills/);
-  assert.throws(() => parseRbaF1(csv, [['treasury notes']]), /nessuna colonna/);
+  assert.throws(() => parseRbaF1(csv, [['treasury notes']]), /Titoli disponibili: .*Bank Accepted Bills/);
+  assert.equal(parseRbaF1(csv.replace('180 days', '-6 months'), [['bank accepted bills', '\\b6\\s*-?\\s*months?']]).length, 2);
   const mof = 'Interest Rate\nDate,1Y,2Y\n2026/11/24,0.9,1.783\n';
   assert.deepEqual(parseMof(mof, '1Y'), [{ d: '2026-11-24', v: 0.9 }]);
   const { boeSpot2y } = await import('../src/sovereign-yields.js');
   assert.deepEqual(boeSpot2y([['Years', 0.5, 1, 2, 3], ['2026-11-25', 3.9, 3.8, 3.7, 3.6]], 1), [{ d: '2026-11-25', v: 3.8 }]);
+});
+
+test('import manuale del file RBNZ B2: 2 anni e 1 anno', async () => {
+  const fs = await import('node:fs'), path = await import('node:path'), os = await import('node:os');
+  const XLSX = (await import('xlsx')).default;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fxb-')); process.env.FXB_DATA = dir;
+  fs.mkdirSync(path.join(dir, 'imports'), { recursive: true });
+  const ws = XLSX.utils.aoa_to_sheet([['', 'Government bonds', 'Government bonds'], ['', '1 year', '2 year'], ['Series Id', 'A1', 'A2'], [46000, 3.1, 3.4], [46001, 3.2, 3.5]]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Data');
+  XLSX.writeFile(wb, path.join(dir, 'imports', 'hb2-daily-close.xlsx'));
+  const { ingestRbnzFiles } = await import('../src/imports.js?t=' + Date.now());
+  const rep = await ingestRbnzFiles({ now: '2026-12-06T10:00:00Z', log: () => {} });
+  assert.equal(rep[0].status, 'ok', rep[0].message); assert.equal(rep[0].rows_1y, 2); assert.equal(rep[0].rows_2y, 2);
+  const s1 = JSON.parse(fs.readFileSync(path.join(dir, 'series', 'ois.NZD.json'), 'utf8'));
+  assert.equal(s1.obs.at(-1).v, 3.2); assert.ok(fs.existsSync(path.join(dir, 'imports', 'processed')));
+  delete process.env.FXB_DATA;
 });

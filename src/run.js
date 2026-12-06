@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ROOT, DATA, readJson, writeJson, mergeSeries, mergeRecords, loadSeries, listSeries, loadRecords } from './store.js';
 import { fetchAll, http } from './sources.js';
 import { fetchBankViews, loadBankViews, loadBankViewsMeta, buildBankLayer, HORIZONS } from './bankviews.js';
-import { ingestImports } from './imports.js';
+import { ingestImports, ingestRbnzFiles } from './imports.js';
 import { computeAll, driverTimeline } from './engine.js';
 import { runBacktest } from './backtest.js';
 import { addDays, signalInstant } from './util.js';
@@ -47,7 +47,7 @@ export async function main() {
   const env = process.env;
   const run = env.GITHUB_RUN_ID ? { id: env.GITHUB_RUN_ID, url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`, event: env.GITHUB_EVENT_NAME, attempt: env.GITHUB_RUN_ATTEMPT } : null;
   const health = { generated_at: now, run, demo: args.has('--demo'), sources: [], imports: [], series: [] };
-  health.imports = ingestImports({ now, log });
+  health.imports = [...ingestImports({ now, log }), ...await ingestRbnzFiles({ now, log })];
 
   if (!args.has('--offline')) {
     const lastFx = loadSeries('fx.USD')?.obs.at(-1)?.d;
@@ -58,6 +58,10 @@ export async function main() {
     for (const c of Object.keys(src.yields2y)) {
       const last = loadSeries('y2.' + c)?.obs.at(-1)?.d;
       yieldStarts[c] = last ? addDays(last, -30) : src.history_start;
+    }
+    for (const c of cfg.currencies) {
+      const sr = loadSeries('ois.' + c);
+      if (sr && !sr.meta?.imported && !src.front1y?.[c]) { fs.rmSync(path.join(DATA(), 'series', 'ois.' + c + '.json'), { force: true }); log('rimossa serie ois.' + c + ': fonte non più configurata'); }
     }
     const frontStarts = {};
     for (const c of Object.keys(src.front1y || {}).filter(k => !k.startsWith('_'))) {
