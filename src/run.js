@@ -1,4 +1,5 @@
 // Percorso completo: import CSV -> download fonti -> archivio -> motore -> backtest -> file della dashboard.
+import { fetchMacroCb, loadMacroCb } from './macrocb.js';
 import { intradayReaction } from './dukascopy.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,6 +88,10 @@ export async function main() {
     if (got.retail.length) mergeRecords('retail', got.retail, r => `${r.pair}|${r.time_utc}`);
     health.sources = got.health;
     health.sources.push(await fetchBankViews(src.bank_views, http, log));
+    health.sources.push(await fetchMacroCb(src.macro_cb, http, log));
+    // effettivi letti la sera: entrano nell'archivio macro con la stessa chiave dell'import CSV
+    const MC = loadMacroCb();
+    if (MC.macro?.length) mergeRecords('macro', MC.macro.map(r => ({ ccy: r.ccy, indicator: r.indicator, period: r.period, time_utc: r.time_utc, consensus: r.consensus, actual: r.actual, previous: r.previous, previous_revised: r.previous_revised, unit: r.unit, consensus_source: r.consensus_source, source: r.source, imported_at: now })), r => `${r.ccy}|${r.indicator}|${r.period}`);
     health.sources.push(await fetchMacroIntraday(cfg, src, { now, log }));
   } else health.sources = readJson(path.join(OUT, 'health.json'), {}).sources || [{ source: 'download', status: 'non eseguito', message: 'run offline' }];
 
@@ -95,7 +100,7 @@ export async function main() {
     ...record, available_at: src.cot.publishOverrides[record.report_date] || record.available_at
   }));
   const cotTff = loadRecords('cot_tff').map(record => ({ ...record, available_at: src.cot.publishOverrides[record.report_date] || record.available_at }));
-  const S = { series: {}, cot, cotTff, events: loadRecords('events'), macro: loadRecords('macro'), macroIntraday: loadRecords('macro_intraday'), retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
+  const S = { series: {}, cot, cotTff, events: loadRecords('events'), macro: loadRecords('macro'), macroIntraday: loadRecords('macro_intraday'), cbTone: loadMacroCb().cb || [], retail: loadRecords('retail'), amt: loadRecords('amt'), reports: REP.reports };
   health.reports = { count: REP.reports.length, banks: [...new Set(REP.reports.map(r => r.bank))], last: REP.reports.map(r => ({ bank: r.bank, series: r.series, date: r.date, url: r.url, retrieved_at: r.retrieved_at, ideas: (r.ideas || []).length })).slice(-12).reverse(), errors: REP.errors };
   for (const id of listSeries()) {
     const series = loadSeries(id);
@@ -229,7 +234,7 @@ export async function main() {
     writeJson(path.join(OUT, 'changes.json'), ch);
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
-  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
+  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, surprise: R.surprise || null, terms_of_trade: R.terms_of_trade || null, cb_tone: R.cb_tone || null, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });

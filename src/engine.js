@@ -1,5 +1,6 @@
 // Motore: differenziali di tasso attesi, score di repricing, contesto (COT, retail, macro, regime) e scheda coppia.
 // Il segnale di base usa SOLO i tassi. COT, retail e macro spiegano o mettono in dubbio la tesi, senza pesi numerici.
+import { cbToneAsOf } from './macrocb.js';
 import { signalInstant, std, mean, corr, percentileRank, round, addDays, availableAt } from './util.js';
 import { valueAt } from './store.js';
 import { reportsForPair, divergences } from './reports.js';
@@ -169,6 +170,26 @@ export function macroContext(macro, ccy, fromInstant, instant, cfg) {
   return out;
 }
 
+/**
+ * Indice di sorpresa per valuta (stile Citi Economic Surprise): media pesata delle sorprese degli ultimi `windowDays`,
+ * con peso che si dimezza ogni `halfLifeDays`. Ogni dato vale la sorpresa in σ (tagliata a ±3) con il segno della sua
+ * polarità (disoccupazione più alta = negativo); finché un indicatore ha meno di 6 uscite storiche vale solo il segno (±1).
+ * Positivo = dati migliori delle attese. Solo contesto finché il registro non ne misura il valore.
+ */
+export function surpriseIndex(macro, ccy, instant, cfg) {
+  const conf = cfg.surpriseIndex || {}, win = conf.windowDays ?? 90, hl = conf.halfLifeDays ?? 30, t = Date.parse(instant);
+  const rel = macroContext(macro, ccy, new Date(t - win * 864e5).toISOString(), instant, cfg).filter(m => m.surprise != null);
+  if (!rel.length) return null;
+  let num = 0, den = 0, zN = 0; const items = [];
+  for (const m of rel) {
+    const pol = POLARITY(m.indicator), s = m.surprise_z != null ? Math.max(-3, Math.min(3, m.surprise_z)) * pol : Math.sign(m.surprise) * pol;
+    const age = (t - Date.parse(m.time_utc)) / 864e5, w = Math.pow(0.5, age / hl);
+    num += w * s; den += w; if (m.surprise_z != null) zN++;
+    items.push({ indicator: m.indicator, period: m.period, time_utc: m.time_utc, score: round(s, 2) });
+  }
+  return { value: round(num / den, 2), n: rel.length, n_sigma: zN, items: items.sort((a, b) => b.time_utc.localeCompare(a.time_utc)).slice(0, 6) };
+}
+
 const comparableSurprise = (m, cfg) => m.surprise_z == null
   ? (m.hist_n ?? 0) < 6
   : Math.abs(m.surprise_z) >= (cfg.macro.reactionMinZ ?? 1);
@@ -266,6 +287,21 @@ export function monthEndFlow(spxObs, dates, instants, last, allPrices, cfg) {
   return { active, sessions_left: K, spx_mtd: mtd != null ? round(mtd, 2) : null, z: z != null ? round(z, 2) : null, usd_dir: active ? -Math.sign(mtd) : 0, stats };
 }
 
+/** Indice delle materie prime per valuta (ragioni di scambio) con i soli prezzi già pubblicati all'ora del segnale.
+ *  Solo contesto: nel backtest 2016-2026 né il momentum né il divario materie prime/valuta hanno dato vantaggio su CAD, AUD, NZD. */
+export function termsOfTrade(ctx, dates, last, cfg) {
+  const conf = cfg.termsOfTrade; if (!conf) return null;
+  const L = conf.lookback || 20, out = {};
+  for (const [c, W] of Object.entries(conf.weights || {})) {
+    const at = i => { let s = 0; for (const [k, w] of Object.entries(W)) { const a = ctx[k]?.[i], b = ctx[k]?.[i - L]; if (!a || !b) return null; s += w * Math.log(a / b) * 100; } return s; };
+    const now = at(last); if (now == null) { out[c] = null; continue; }
+    const hist = []; for (let i = Math.max(L, last - 756); i < last; i++) { const v = at(i); if (v != null) hist.push(v); }
+    const sd = hist.length > 100 ? std(hist) : null;
+    out[c] = { chg_pct: round(now, 2), z: sd ? round(now / sd, 2) : null, lookback: L, weights: W };
+  }
+  return out;
+}
+
 /* ---------- regime ---------- */
 const lret = a => a.map((v, i) => i && v != null && a[i - 1] != null ? Math.log(v / a[i - 1]) : null);
 const diff = a => a.map((v, i) => i && v != null && a[i - 1] != null ? v - a[i - 1] : null);
@@ -308,6 +344,9 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
   const macroAlerts = Object.fromEntries(cfg.currencies.map(c => [c,
     macroEventReactions(macroNow[c], allPrices, dates, last, cfg, T, S.macroIntraday || [])]));
   const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T) : null;
+  const TOT = termsOfTrade(ctx, dates, last, cfg);
+  const CBT = cbToneAsOf(S.cbTone || [], T, cfg);
+  const SURP = Object.fromEntries(cfg.currencies.map(c => [c, surpriseIndex(S.macro || [], c, T, cfg)]));
   const ME = monthEndFlow(S.series['ctx.SP500'] ? driverTimeline(S.series['ctx.SP500']) : null, dates, cutoffs, last, allPrices, cfg);
   const cards = [], signals = [];
   for (const [b, q] of pairsOf(cfg)) {
@@ -330,13 +369,13 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
     // la dislocazione usa sempre il metodo indicato in config (2 anni: nel backtest rende molto più del tasso a 1 anno)
     const dm = cfg.uor?.dislocMethod, Ddis = dm && A[dm]?.[b] && A[dm]?.[q] ? rateDifferential(A[dm][b].v, A[dm][q].v) : null;
     const uor = U ? pairUor(cfg, price, method ? Dser : null, last, { b, q, ctx, cot: S.cot, instant: T, Ddis }) : null;
-    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, tff: tffNow, monthEnd: ME, macro: macroNow, macroAlerts, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
+    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, tff: tffNow, monthEnd: ME, tot: TOT, surp: SURP, cbt: CBT, macro: macroNow, macroAlerts, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
     card.banks = reportsForPair(S.reports || [], pair, dates[last]).map(br => { const d = divergences(br, cfg.horizons, H, cotNow[b], cotNow[q]); return { ...br, diverge: d.out, agree: d.agree }; });
     cards.push(card);
     for (const h of cfg.horizons) signals.push({ generated_at: now, model_version: cfg.version, signal_date: dates[last], method, pair, h, ...H[h],
       inputs: method ? { [b]: { v: A[method][b].v[last], obs: A[method][b].d[last], series: (method === 'ois' ? 'ois.' : 'y2.') + b }, [q]: { v: A[method][q].v[last], obs: A[method][q].d[last], series: (method === 'ois' ? 'ois.' : 'y2.') + q } } : null });
   }
-  return { asOf: dates[last], signalInstant: instants[last], cards, signals, cot: cotNow, cot_tff: tffNow, month_end: ME, macro: macroNow, dates, A, last, uor: U };
+  return { asOf: dates[last], signalInstant: instants[last], cards, signals, cot: cotNow, cot_tff: tffNow, month_end: ME, terms_of_trade: TOT, surprise: SURP, cb_tone: CBT, macro: macroNow, dates, A, last, uor: U };
 }
 /* ---------- moduli Unit-of-Risk (The Global Macro Edge) ---------- */
 export function cotRows(cot, ccy) { return cotIndex(cot)[ccy] || []; }
@@ -481,6 +520,6 @@ export function buildCard(o) {
   const chart = { dates: o.dates.slice(chartStart, chartEnd), price: o.price.slice(chartStart, chartEnd).map(v => v == null ? null : +v.toPrecision(6)), D: o.Dser.slice(chartStart, chartEnd).map(v => v == null ? null : round(v, 1)) };
   return { pair, base: b, quote: q, method, method_label: method === 'ois' ? 'Tassi a breve (1 anno)' : method === 'proxy2y' ? 'Proxy rendimenti governativi a 2 anni' : null,
     horizons: H, divergent: !!(d1 && d2 && d1 !== d2), why, changed, supports, doubts, context, missing, events: evs, weaken, invalid, amt: a, amt_text: amtText,
-    driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, cot_tff: o.tff ? { [b]: o.tff[b], [q]: o.tff[q] } : null, month_end: o.monthEnd && (b === 'USD' || q === 'USD') ? o.monthEnd : null, retail: rt, chart,
+    driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, cot_tff: o.tff ? { [b]: o.tff[b], [q]: o.tff[q] } : null, month_end: o.monthEnd && (b === 'USD' || q === 'USD') ? o.monthEnd : null, tot: o.tot ? { [b]: o.tot[b] ?? null, [q]: o.tot[q] ?? null } : null, surprise: o.surp ? { [b]: o.surp[b], [q]: o.surp[q] } : null, cb_tone: o.cbt ? { [b]: o.cbt[b] ?? null, [q]: o.cbt[q] ?? null } : null, retail: rt, chart,
     macro_react: [...(o.macroAlerts?.[b] || []), ...(o.macroAlerts?.[q] || [])] };
 }

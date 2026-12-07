@@ -102,6 +102,11 @@ export function warnings(card, h, dir, cfg) {
     const details = m.indicators.map(x => `${x.indicator} ${x.actual} contro ${x.consensus ?? 'n.d.'}${x.unit ? ' ' + x.unit : ''}${x.surprise_z != null ? ' (' + x.surprise_z + 'σ)' : ''}`).join(', ');
     W.push({ k: 'prezzo_vs_notizia', t: `${m.ccy} · ${what}. ${details}. ${m.reaction_window?.includes('minuti') ? `Nei ${m.reaction_window} dopo l’annuncio il paniere di ${m.reaction_pairs} coppie si è mosso di ${m.reaction_ru > 0 ? '+' : ''}${m.reaction_ru} range giornalieri (Dukascopy)` : `Tra i fixing del ${m.reaction_from} e del ${m.reaction_to} il paniere di ${m.reaction_pairs} coppie si è mosso di ${m.reaction_ru > 0 ? '+' : ''}${m.reaction_ru} range`}, ${withUs ? 'a favore della tesi' : 'contro la tesi'}.` });
   }
+  for (const [ccy, t] of Object.entries(card.cb_tone || {})) {
+    if (!t?.recent || !t.change) continue;
+    const side = ccy === card.base ? dir : -dir, withUs = Math.sign(t.change) === side;
+    W.push({ k: 'cambio_tono_bc', t: `${t.cb} più ${t.change > 0 ? 'falco' : 'colomba'} (${t.change > 0 ? '+' : ''}${t.change}, ${t.doc} del ${t.date}): ${t.sintesi} Il cambio di tono conta più del livello: ${withUs ? 'va nel nostro verso.' : 'va contro la tesi.'}` });
+  }
   const me = card.month_end;
   if (me?.active) {
     const usdSide = card.base === 'USD' ? dir : -dir;

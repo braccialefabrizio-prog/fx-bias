@@ -136,3 +136,11 @@ Senza curve OIS a pagamento, il metodo "ois" usa ora il tasso a breve a circa 1 
 
 - **CAD** resta sul proxy a 2 anni: la Bank of Canada pubblica i Treasury bill a 1 anno solo una volta a settimana, troppo poco per un segnale giornaliero.
 - **NZD**: la RBNZ rifiuta i download automatici dai server (HTTP 403), quindi senza intervento NZD non ha tassi. Scarica dal browser il file B2 Daily close (`hb2-daily-close.xlsx`, pagina Wholesale interest rates della RBNZ) e caricalo così com'è in `data/imports`: il run ricava titolo di Stato a 2 anni (`y2.NZD`) e a 1 anno (`ois.NZD`) e archivia il file. Basta ripeterlo una volta a settimana; per lo storico dal 2016 serve anche una volta il file `hb2-daily-close-1985-2017.xlsx`.
+
+## Fase 2: lettura serale, sorprese macro, materie prime
+
+**Lettura serale** (`src/macrocb.js`, `tools/macro-cb-export.mjs`). Un'attività programmata dei giorni feriali (22:20) legge dalle fonti ufficiali gli effettivi dei dati ad alto impatto del giorno e i documenti delle 8 banche centrali (decisioni, comunicati, conferenze, verbali, discorsi del governatore), con tono da −2 a +2 su scala fissa. Lo script abbina a ogni dato il consenso archiviato **prima** dell'annuncio (`data/events.json`, mai quello scritto dall'attività), rifiuta fonti non ufficiali e record incompleti e scrive `macro_cb_pubblico_AAAAMMGG-HHMM.json` nella cartella Drive pubblica. Il sito lo importa: gli effettivi entrano nell'archivio macro (sorprese, reazione intraday), il tono va nella scheda coppia; un cambio di tono negli ultimi 7 giorni compare come avviso e il registro idee ne misura l'effetto.
+
+**Indice di sorpresa per valuta**: media delle sorprese degli ultimi 90 giorni, peso dimezzato ogni 30 giorni, in σ quando l'indicatore ha almeno 6 uscite storiche, altrimenti solo il segno. Positivo = dati migliori delle attese. Solo contesto.
+
+**Materie prime per valuta**: CAD (petrolio 80%, rame 20%), AUD (rame 60%, oro 40%), NZD (rame e oro). Solo contesto: nel backtest 2016-2026 né il momentum né il divario materie prime/valuta hanno anticipato le valute.

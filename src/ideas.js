@@ -24,6 +24,7 @@ export function ideaCard(c, h, cfg) {
     priced: priced.length ? priced : null,
     catalyst: br?.catalyst || null,
     positioning: pos,
+    surprise: c.surprise ? Object.entries(c.surprise).filter(([, x]) => x).map(([k, x]) => `${k} ${x.value > 0 ? '+' : ''}${x.value} (${x.n} dati)`).join(', ') || null : null,
     stars: q.stars ?? 0, level: q.level || null,
     branches: (q.branches || []).map(b => ({ label: b.label, v: b.v })),
     factors: (q.factors || []).map(f => f.t ? { v: f.v, t: f.t } : f),
@@ -113,6 +114,7 @@ export function ideaText(x) {
   if (c.priced?.length) lines.push(`Prezzato: ${c.priced.join('; ')}`);
   if (c.catalyst) lines.push(`Catalizzatore: ${c.catalyst.ccy} ${c.catalyst.title} (${c.catalyst.time_utc.slice(0, 10)})`);
   if (c.positioning) lines.push(`Posizionamento: ${c.positioning}`);
+  if (c.surprise) lines.push(`Sorprese macro: ${c.surprise}`);
   if (x.entry) lines.push(`Ingresso ${x.entry} (${x.entry_day}) · invalidazione ${x.stop} · riferimento 2R ${x.target_2r}`);
   for (const w of c.warnings || []) lines.push(`Rischio: ${w.t}`);
   return lines.join('\n');

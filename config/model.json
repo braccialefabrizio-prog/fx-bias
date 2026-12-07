@@ -20,6 +20,8 @@
   "macro": { "surpriseLookbackObs": 24, "recentSessions": 5, "reactionMinZ": 1, "reactionMinRange": 0.5, "reactionMinRangeIntraday": 0.25 },
   "regime": { "window": 60, "minAbsCorr": 0.2, "maxDriverAgeDays": 7, "drivers": { "rates": true, "risk": "SP500", "oil": "DCOILWTICO", "metals": "COPPER", "gold": "GOLD" } },
   "ideas": { "_nota": "Regole fisse del registro idee", "stopRange": 1.5, "cooldownAfterStop": true },
+  "surpriseIndex": { "windowDays": 90, "halfLifeDays": 30 },
+  "termsOfTrade": { "_nota": "Solo contesto: nel backtest non ha dato vantaggio", "lookback": 20, "weights": { "CAD": { "oil": 0.8, "metals": 0.2 }, "AUD": { "metals": 0.6, "gold": 0.4 }, "NZD": { "metals": 0.5, "gold": 0.5 } } },
   "monthEnd": { "_nota": "Ribilanciamento di fine mese stimato dal rendimento del mese dell'S&P 500", "window": 4, "minZ": 1 },
   "backtest": { "startDate": "2016-01-01", "minSignalsForReport": 10 },
   "uor": { "_nota": "Moduli Unit-of-Risk (The Global Macro Edge). Non cambiano il segnale sui tassi: flussi, regime, COT, rottura del driver, Netto Number nel backtest. Soglie = ipotesi da verificare.",

@@ -287,5 +287,9 @@
       "m1_3": 35,
       "m6_12": 70
     }
+  },
+  "macro_cb": {
+    "_nota": "Lettura serale (attività programmata dei giorni feriali): effettivi dei dati macro da fonti ufficiali e tono delle banche centrali. Esportazioni macro_cb_pubblico_AAAAMMGG-HHMM.json nella stessa cartella Drive pubblica delle view bancarie.",
+    "folder_id": "18csrpNQVLoBz_BpCMHzvr0333xzIOeAT"
   }
 }
