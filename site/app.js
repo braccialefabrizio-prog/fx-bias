@@ -118,6 +118,7 @@ async function viewIdeas() {
     <header>${side(x.dir)} <a href="#${x.pair}">${P(x.pair)}</a> · ${x.h} sedute · ${st(c.stars)} <span class="mut small">${esc(x.label)} · segnale del ${dIt(x.signal_day)}</span></header>
     <p class="th">${esc(c.thesis || '')}</p>
     ${x.update ? `<p class="upd v-${esc(x.update.verdict)}"><b>Aggiornamento:</b> ${esc(x.update.text)}</p>` : ''}
+    ${x.estimate ? estLine(x.estimate) + `<div class="small mut">stima salvata alla nascita dell’idea (${esc(x.estimate.version || '')}${x.estimate.at ? ', ' + rome(x.estimate.at) : ''})</div>` : ''}
     <dl class="kv">
      ${c.priced ? `<dt>Già nel prezzo</dt><dd>${c.priced.map(esc).join('<br>')}</dd>` : ''}
      ${c.catalyst ? `<dt>Catalizzatore</dt><dd>${esc(c.catalyst.ccy)} ${esc(c.catalyst.title)} · ${rome(c.catalyst.time_utc)}</dd>` : ''}
@@ -173,6 +174,7 @@ async function viewPair(p, L, focusH) {
    ${scenBlock(c, H)}
    <div class="blk"><h2>Cosa invalida il driver</h2>${list(c.invalid, 'Nessun bias direzionale: niente da invalidare.')}</div>
    <div class="blk"><h2>Numeri del segnale</h2><div class="scroll"><table><thead><tr><th>Orizz.</th><th class="n">Diff. bp</th><th class="n">prima</th><th class="n">Δ bp</th><th class="n">dev. std.</th><th class="n">z</th><th class="n">Cambio</th></tr></thead><tbody>${H.map(h => { const x = c.horizons[h]; return `<tr><td>${h}s</td><td class="n">${sg(x.D, 1)}</td><td class="n">${sg(x.D_prev, 1)}</td><td class="n">${sg(x.delta, 1)}</td><td class="n">${x.sd ?? '–'}</td><td class="n">${sg(x.z, 2)}</td><td class="n">${sg(x.fx_move_pct, 2, '%')}</td></tr>`; }).join('')}</tbody></table></div><p class="mut small">Tassi osservati al ${dIt(c.rates_obs_date)} · metodo: ${esc(c.method_label || 'nessuno')}.</p></div>
+   ${(c.reer && Object.values(c.reer).some(Boolean)) || (c.bank_agreement && Object.values(c.bank_agreement).some(Boolean)) ? `<div class="blk"><h2>Valutazione e accordo tra banche</h2>${Object.entries(c.reer || {}).map(([k, x]) => x ? `<p><b>${esc(k)}</b>: cambio reale effettivo al <b>${x.pct}° percentile</b> della sua storia dal 2000 (BIS, dato di ${x.month})</p>` : '').join('')}${Object.entries(c.bank_agreement || {}).map(([k, a]) => a ? `<p>${['tattico', 'm1_3', 'm6_12'].map(h => agreementTxt(k, h, a[h])).filter(Boolean).map(esc).join('<br>')}</p>` : '').join('')}<p class="small mut">Solo contesto. Il percentile dice se la valuta è cara (alto) o a buon mercato (basso) rispetto a sé stessa; l’accordo conta l’ultima view di ogni banca, non i report. Il loro peso nel bias si decide dopo averlo misurato.</p></div>` : ''}
    ${c.cb_tone && Object.values(c.cb_tone).some(Boolean) ? `<div class="blk"><h2>Banche centrali: tono</h2>${Object.entries(c.cb_tone).filter(([, t]) => t).map(([k, t]) => `<p><b>${esc(t.cb)}</b> · ${esc(t.doc)} del ${dIt(t.date)} · tono <b class="${t.tone > 0 ? 'up' : t.tone < 0 ? 'dn' : ''}">${sg(t.tone, 0)}</b>${t.change ? ` (<b>${t.change > 0 ? 'più falco' : 'più colomba'}</b> di ${Math.abs(t.change)})` : t.change === 0 ? ' (invariato)' : ''}${t.decision_bp != null ? ` · decisione ${sg(t.decision_bp, 0)} pb` : ''}<br>${esc(t.sintesi)}${t.evidenza ? `<br><span class="small mut">Nel testo: ${esc(t.evidenza)}</span>` : ''} <a class="small" href="${esc(t.source)}" target="_blank" rel="noopener">fonte</a></p>`).join('')}<p class="small mut">Tono da −2 (molto colomba) a +2 (molto falco), letto dal documento ufficiale con una scala fissa. Il cambio rispetto al documento precedente pesa più del livello.</p></div>` : ''}
    ${c.surprise && Object.values(c.surprise).some(Boolean) ? `<div class="blk"><h2>Sorprese macro (ultimi 90 giorni)</h2>${Object.entries(c.surprise).map(([k, x]) => x ? `<p><b>${esc(k)}</b>: indice <b class="${x.value > 0 ? 'up' : x.value < 0 ? 'dn' : ''}">${sg(x.value, 2)}</b> su ${x.n} dati${x.n_sigma_estimated ? ` · ${x.n_sigma_estimated} con σ ancora stimata` : ''}${x.n_sigma < x.n ? ` · ${x.n - x.n_sigma} solo come sopra/sotto attese` : ''}<br><span class="small mut">${x.items.map(i => `${esc(i.indicator)} ${i.score > 0 ? '+' : ''}${i.score}`).join(' · ')}</span></p>` : `<p><b>${esc(k)}</b>: nessun dato con effettivo e consenso</p>`).join('')}<p class="small mut">Positivo = dati migliori delle attese, in σ e pesati di più se recenti. Finché un indicatore ha poche uscite la σ parte da una stima per tipo di dato e si sostituisce con quella misurata dopo 12 uscite. Solo contesto: entrerà nelle stelle quando il registro avrà misurato se aiuta.</p></div>` : ''}
    ${c.tot && Object.values(c.tot).some(Boolean) ? `<div class="blk"><h2>Materie prime per valuta</h2><p>${Object.entries(c.tot).filter(([, x]) => x).map(([k, x]) => `<b>${esc(k)}</b>: ${sg(x.chg_pct, 1)}% in ${x.lookback} sedute${x.z != null ? ` (${sg(x.z, 1)}σ)` : ''} · ${Object.entries(x.weights).map(([n, w]) => `${({ oil: 'petrolio', metals: 'rame', gold: 'oro' })[n] || n} ${Math.round(w * 100)}%`).join(', ')}`).join('<br>')}</p><p class="small mut">Solo contesto: nel backtest 2016-2026 l’andamento delle materie prime non ha anticipato le valute, quindi non entra nelle stelle.</p></div>` : ''}
@@ -288,13 +290,26 @@ async function viewSources() {
 }
 
 /* ---------- validazione ---------- */
+async function calibSection() {
+  let C; try { C = await get('data/calibration.json'); } catch { return ''; }
+  const pct = v => v == null ? '–' : Math.round(v * 100) + '%', rr = v => v == null ? '–' : (v > 0 ? '+' : '') + v.toFixed(2), ci = (c, f) => c && c[0] != null ? `<span class="mut">[${f(c[0])}; ${f(c[1])}]</span>` : '';
+  return `<div class="blk"><h2>Ricostruzione storica e calibrazione</h2>
+   <p>Idee ricostruite sera per sera dal 2017 con le sole informazioni di quella sera (archivio troncato, griglia con i soli esiti già chiusi) e valutate con le regole del registro. Verifica fuori campione a blocchi annuali: ogni anno usa solo le idee chiuse prima del 1° gennaio. Il 2026 arriva al 4 dicembre. Le incertezze ricampionano i <b>gruppi di esposizione</b> (stessa valuta comprata o venduta nello stesso blocco di tempo), non le singole idee.</p>
+   ${Object.entries(C.horizons).map(([h, R]) => `<h3>${h} sedute · ${R.n} idee, ${R.groups} gruppi di esposizione</h3>
+    <div class="scroll"><table><thead><tr><th>Anno</th><th class="n">Idee</th><th class="n">Prob. modello</th><th class="n">Frequenza storica</th><th class="n">Positive realizzate</th><th class="n">R modello</th><th class="n">R medio storico</th><th class="n">R realizzato</th></tr></thead><tbody>
+    ${R.by_year.map(y => `<tr><td>${esc(y.year)}</td><td class="n">${y.n} <span class="mut">(${y.groups})</span></td><td class="n">${pct(y.p_model)}</td><td class="n">${pct(y.p_base)}</td><td class="n">${pct(y.hit)} ${ci(y.hit_ci, pct)}</td><td class="n">${rr(y.r_model)}</td><td class="n">${rr(y.r_base)}</td><td class="n">${rr(y.r_real)} ${ci(y.r_ci, rr)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="small">Il ranking serve? Idee divise in terzi per R atteso dal modello: ${R.terciles.map(t => `${t.tercile} ${rr(t.real)}R`).join(' · ')}; differenza alto − basso ${rr(R.top_minus_bottom.diff)}R ${ci(R.top_minus_bottom.ci, rr)}. Scegliere ogni sera l'idea con R atteso più alto rispetto alle altre della stessa sera: ${rr(R.same_evening.diff)}R ${ci(R.same_evening.ci, rr)} su ${R.same_evening.evenings} sere. Per stelle: ${R.by_stars.map(s => `${s.stars}★ ${rr(s.r)}R (${s.n})`).join(' · ')}.</p>
+    <p class="small">Per strategia: ${R.by_strategy.map(s => s.insufficient ? `${esc(s.strategy)}: campione insufficiente (${s.n} idee)` : `${esc(s.strategy)}: ${pct(s.hit)} positive ${ci(s.hit_ci, pct)}, R ${rr(s.r)} ${ci(s.r_ci, rr)} su ${s.n} idee`).join(' · ')}.</p>`).join('')}
+   <p class="small mut">Scheda: ${Object.entries(C.live.use_model).map(([h, u]) => `${h} sedute ${u.p ? 'modello' : 'frequenza storica'}`).join(', ')} (il modello si mostra solo se batte il riferimento fuori campione). La previsione sperimentale del modello si registra comunque in ogni idea, per verificarla dal vivo. Banche, sorprese macro e tono delle banche centrali non hanno storico: si misurano dal vivo.</p></div>`;
+}
 async function viewBacktest(L) {
   const B = await get('data/backtest.json');
   const VN = { rates: 'Solo tassi', cot: '+ COT', retail: '+ retail', macro: '+ macro' }, MN = { proxy2y: 'Proxy 2y', ois: 'Breve 1 anno' };
   const pairs = [...new Set(B.detail.map(d => d.pair))];
   const sel = state.btPair || '';
   const det = B.detail.filter(d => !sel || d.pair === sel);
-  return `<section class="band"><div class="head"><div><h1>Validazione walk-forward</h1><p>Ogni segnale usa solo dati disponibili alla sua data; l'esito è il movimento del cambio dal primo fixing dopo il segnale a 5 e 20 sedute. Un segnale ogni h sedute, così gli esiti non si sovrappongono. Periodo ${dIt(B.period.from)} – ${dIt(B.period.to)}.</p></div></div>
+  const CS = await calibSection();
+  return `<section class="band"><div class="head"><div><h1>Validazione walk-forward</h1><p>Ogni segnale usa solo dati disponibili alla sua data; l'esito è il movimento del cambio dal primo fixing dopo il segnale a 5 e 20 sedute. Un segnale ogni h sedute, così gli esiti non si sovrappongono. Periodo ${dIt(B.period.from)} – ${dIt(B.period.to)}.</p></div></div>${CS}
   <dl class="kv" style="margin-bottom:16px"><dt>Modello</dt><dd>${esc(B.model_version)}</dd><dt>Finestra volatilità</dt><dd>${L.model.volWindow} sedute (minimo ${L.model.minVolObs})</dd><dt>Soglie</dt><dd>z ≥ ${L.model.thresholds.bullish} rialzista, z ≤ ${L.model.thresholds.bearish} ribassista</dd><dt>Dove si cambiano</dt><dd><code>config/model.json</code> (aggiorna anche <code>version</code>)</dd></dl>
   <h2 style="font-size:22px;margin:8px 0">Tutte le coppie</h2>
   <div class="scroll"><table><thead><tr><th>Metodo</th><th>Orizz.</th><th>Variante</th><th class="n">Coppie</th><th class="n">Osservazioni</th><th class="n">Direzionali</th><th class="n">Direzione corretta</th><th class="n">Movimento medio a favore</th><th class="n">Neutrali</th></tr></thead><tbody>
@@ -389,6 +404,27 @@ function uorBlock(c, H) {
    ${u.breakout ? `<dt>Breakout</dt><dd>${sg(u.breakout.r1, 2)} range medi nell'ultima seduta dopo una fase compressa</dd>` : ''}</dl></div>`;
 }
 
+/* ---------- stima calibrata e contesto (BIS, accordo tra banche) ---------- */
+const HLAB = { tattico: 'tattico', m1_3: '1–3 mesi', m6_12: '6–12 mesi' };
+function estLine(e) {
+  if (!e) return '';
+  if (e.status !== 'ok') return `<div class="est mut small">Esito storico della strategia: <b>${e.status === 'campione insufficiente' ? `campione insufficiente${e.n ? ` (${e.n} idee storiche)` : ''}` : 'non ancora calibrato'}</b></div>`;
+  const pct = v => Math.round(v * 100) + '%', rr = v => (v > 0 ? '+' : '') + v.toFixed(2) + 'R';
+  const lab = e.source_p === 'modello' ? 'Probabilità stimata dal modello' : 'Frequenza storica di idee positive';
+  return `<div class="est small" title="Con le regole del registro: ingresso al fixing successivo, invalidazione a 1,5 range, uscita a scadenza o all'invalidazione, costi inclusi. Il tuo ingresso su VAL, VAH o VWAP cambia probabilità e rapporto rischio/rendimento.">${lab} (regole del registro): <b>${pct(e.p)}</b>${e.p_ci ? ` <span class="mut">[${pct(e.p_ci[0])}–${pct(e.p_ci[1])}]</span>` : ''} · R medio <b>${rr(e.r)}</b>${e.r_ci ? ` <span class="mut">[${rr(e.r_ci[0])}; ${rr(e.r_ci[1])}]</span>` : ''} <span class="mut">· ${e.n} idee, ${e.groups} gruppi di esposizione</span></div>`;
+}
+function ctxLine(r) {
+  const parts = [];
+  for (const [k, x] of Object.entries(r.reer || {})) if (x) parts.push(`${esc(k)} reale al ${x.pct}° percentile (BIS, ${x.month})`);
+  for (const [k, a] of Object.entries(r.bank_agreement || {})) { const t = a?.m1_3 ? agreementTxt(k, 'm1_3', a.m1_3) : a?.tattico ? agreementTxt(k, 'tattico', a.tattico) : null; if (t) parts.push(esc(t)); }
+  return parts.length ? `<div class="ctx-line small mut">Contesto: ${parts.join(' · ')}</div>` : '';
+}
+function agreementTxt(ccy, h, a) {
+  if (!a?.n) return null;
+  const [lab, v, p] = a.bull >= a.bear ? ['rialziste', a.bull, a.prev?.bull] : ['ribassiste', a.bear, a.prev?.bear];
+  return `${ccy} ${HLAB[h]}: ${v} banche su ${a.n} ${lab}${a.prev?.n ? ` (erano ${p} su ${a.prev.n})` : ''}`;
+}
+
 /* ---------- forza delle valute nel tempo (grafico a linee) ---------- */
 const CCY_COL = { USD: '#2563eb', EUR: '#16a34a', GBP: '#9333ea', JPY: '#dc2626', CHF: '#db2777', CAD: '#ea580c', AUD: '#0891b2', NZD: '#ca8a04' };
 function drawStrength(L, save) {
@@ -453,6 +489,8 @@ function quadro(L, h) {
     return `<a class="qc ${up ? 'up' : 'dn'}" href="#${r.pair}/${h}">
      <div class="qh"><span class="pr">${fmtPair(r.pair)}</span><span class="dir">${up ? '▲ Long' : '▼ Short'}</span><span class="conv ${q.level}" title="${(q.branches || []).map(b => `${b.label}: ${b.v > 0 ? 'a favore' : b.v < 0 ? 'contro' : 'neutro'}`).join(' · ')}">${starsHtml(q)}</span></div>
      <div class="lv">Strategia con più edge nel regime attuale: <b>${esc(q.strategy)}</b> · score ${q.score}${q.regime ? ` · regime ${esc(q.regime)}` : ''}</div>
+     ${estLine(r.estimate?.[h])}
+     ${ctxLine(r)}
      <div class="fx">${q.factors.map(f => `<span class="${f.v > 0 ? 'p' : 'm'}">${f.v > 0 ? '+' : '−'} ${esc(f.t)}</span>`).join('') || '<span>nessun fattore oltre ai tassi</span>'}</div>
      ${(q.warnings || []).map(w => `<div class="warn">⚠ ${esc(w.t)}</div>`).join('')}
      ${lv ? `<div class="lv">Conferma ${up ? 'sopra' : 'sotto'} <b>${ok}</b> · in dubbio ${up ? 'sotto' : 'sopra'} <b>${ko}</b> <span class="small">(fixing ${dIt(lv.ref_date)}: ${lv.ref})</span></div>` : ''}

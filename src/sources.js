@@ -96,6 +96,17 @@ export function parseRba(text, id) {
  * RBA F1 (mercato monetario, giornaliera): sceglie la prima colonna, in ordine di preferenza, il cui titolo contiene tutte le parole
  * indicate e che ha un valore negli ultimi 30 giorni. Così un cambio di codice o una serie sospesa non rompono il download.
  */
+/** BIS SDMX CSV: colonne TIME_PERIOD (AAAA-MM) e OBS_VALUE. Ogni mese diventa noto `lagDays` dopo la sua fine. */
+export function parseBisCsv(text, lagDays = 20) {
+  const rows = parseCsv(text, ','), h = rows[0]?.map(x => String(x).trim().toUpperCase()) || [];
+  const ti = h.indexOf('TIME_PERIOD'), vi = h.indexOf('OBS_VALUE');
+  if (ti < 0 || vi < 0) throw new Error('BIS: colonne TIME_PERIOD/OBS_VALUE assenti');
+  return rows.slice(1).map(r => {
+    const m = String(r[ti] || '').match(/^(\d{4})-(\d{2})$/), v = toNum(r[vi]); if (!m || v == null) return null;
+    const end = new Date(Date.UTC(+m[1], +m[2], 0)), d = end.toISOString().slice(0, 10);
+    return { d, v, avail: new Date(end.getTime() + lagDays * 864e5).toISOString() };
+  }).filter(Boolean);
+}
 export function parseRbaF1(text, prefs) {
   const match = (title, words) => words.every(w => new RegExp(w, 'i').test(title));
   const rows = parseCsv(text, ','), ti = rows.findIndex(r => /^title$/i.test(r[0]?.trim())), si = rows.findIndex(r => /^series id$/i.test(r[0]?.trim()));
@@ -264,6 +275,16 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, frontStarts 
       out.series.push({ id: c.id, meta: { source: `${src.dukascopy.provider} – ${c.label}`, unit: 'USD/libbra', desc: 'Rame (Dukascopy)' }, obs: withAvail(rows, c.publish) });
       ok('Dukascopy rame', { rows: rows.length, last: rows.at(-1)?.d, message: 'ultima chiusura ' + rows.at(-1)?.d });
     } catch (e) { ko('Dukascopy rame', e, { fallback: 'import CSV commodities (COPPER)' }); }
+  }
+
+  // Cambio reale effettivo BIS (mensile, solo contesto)
+  if (src.bis_reer) {
+    let n = 0; const errs = [];
+    for (const [c, cc] of Object.entries(src.bis_reer.codes)) {
+      try { const rows = parseBisCsv(await http(src.bis_reer.url.replace('{cc}', cc)), src.bis_reer.lagDays); if (!rows.length) throw new Error('vuoto'); out.series.push({ id: 'reer.' + c, meta: { source: 'BIS – cambio reale effettivo, paniere ampio', unit: 'indice 2020=100', desc: 'REER ' + c }, obs: rows }); n++; }
+      catch (e) { errs.push(`${c}: ${e.message}`); }
+    }
+    if (n) ok('BIS cambio reale', { rows: n, message: errs.length ? 'mancano ' + errs.join(' · ') : `${n} valute` }); else ko('BIS cambio reale', new Error(errs.join(' · ')), { fallback: 'contesto non disponibile' });
   }
 
   // COT CFTC Legacy Futures Only, non-commercial

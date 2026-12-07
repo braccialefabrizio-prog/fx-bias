@@ -10,7 +10,8 @@ export function runBacktest(S, cfg) {
   const A = rateArrays(S, cfg, dates, instants);
   const startIdx = Math.max(0, dates.findIndex(d => d >= cfg.backtest.startDate));
   const hasRetail = S.retail.length > 0, hasMacro = S.macro.some(m => m.consensus != null && m.actual != null);
-  const res = [], cells = new Map(), push = (k, v) => { let a = cells.get(k); if (!a) cells.set(k, a = []); a.push(v); };
+  // ogni segnale valutato si conserva con la data del segnale e la data d'uscita: la griglia si costruisce con i soli esiti già chiusi
+  const res = [], signals = [], sig = (method, pair, h, regime, i, v) => signals.push({ method, pair, h, regime, date: dates[i], exit: dates[i + 1 + h], ...v });
   for (const method of ['proxy2y', 'ois']) {
     for (const [b, q] of pairsOf(cfg)) {
       const rA = A[method][b].v, rB = A[method][q].v; if (!rA.some(v => v != null) || !rB.some(v => v != null)) continue;
@@ -27,9 +28,7 @@ export function runBacktest(S, cfg) {
           if (dir && cfg.uor) {
             // costi (spread + swap) solo sul segnale: per avere edge deve battere la direzione opposta anche dopo averli pagati
             const rb = riskUnit(price, i, h, cfg.uor.riskLookback), cost = tradeCostPct(b, q, price[i + 1], dir, h, rA[i], rB[i], cfg), nn = nettoNumber(price, i + 1, i + 1 + h, rb, dir, cost), opp = nettoNumber(price, i + 1, i + 1 + h, rb, -dir);
-            if (nn != null && opp != null) { const rk = regimeKey(priceState(price, i, cfg), volState(price, i, cfg)) || 'n.d.', v = { nn, opp, hit: ret * dir > 0 };
-              push(`${method}|${b + q}|${h}|${rk}`, v); push(`${method}|${b + q}|${h}|*`, v); push(`${method}|*|${h}|${rk}`, v); push(`${method}|*|${h}|*`, v);
-              if (dates[i] >= cfg.uor.recentFrom) { push(`${method}|${b + q}|${h}|recenti`, v); push(`${method}|*|${h}|recenti`, v); } }
+            if (nn != null && opp != null) { const rk = regimeKey(priceState(price, i, cfg), volState(price, i, cfg)) || 'n.d.'; sig(method, b + q, h, rk, i, { nn, opp, hit: ret * dir > 0 }); }
           }
           // + COT: si tiene il segnale solo se i flussi della settimana sono coerenti
           const cb = cotAsOf(S.cot, b, instants[i], cfg), cq = cotAsOf(S.cot, q, instants[i], cfg);
@@ -68,9 +67,7 @@ export function runBacktest(S, cfg) {
         const rb = riskUnit(price, i, h, cfg.uor.riskLookback); if (!rb) return false;
         const cost = tradeCostPct(b, q, price[i + 1], dir, h, rA[i], rB[i], cfg);
         const nn = nettoNumber(price, i + 1, i + 1 + h, rb, dir, cost), opp = nettoNumber(price, i + 1, i + 1 + h, rb, -dir); if (nn == null || opp == null) return false;
-        const v = { nn, opp, hit: Math.log(price[i + 1 + h] / price[i + 1]) * dir > 0 }, r = rk(i);
-        push(`${strat}|${b + q}|${h}|${r}`, v); push(`${strat}|${b + q}|${h}|*`, v); push(`${strat}|*|${h}|${r}`, v); push(`${strat}|*|${h}|*`, v);
-        if (dates[i] >= cfg.uor.recentFrom) { push(`${strat}|${b + q}|${h}|recenti`, v); push(`${strat}|*|${h}|recenti`, v); }
+        sig(strat, b + q, h, rk(i), i, { nn, opp, hit: Math.log(price[i + 1 + h] / price[i + 1]) * dir > 0 });
         return true;
       };
       for (const h of cfg.horizons) {
@@ -92,12 +89,48 @@ export function runBacktest(S, cfg) {
   }
   // Il Netto Number premia i percorsi senza escursione contraria, quindi anche una direzione casuale ha media positiva.
   // L'edge è la differenza tra il Netto medio del segnale e quello della direzione opposta sugli stessi periodi: zero = nessuna abilità.
-  const clip = x => Math.max(-3, Math.min(5, x));
-  const grid = [...cells].map(([k, a]) => { const [method, pair, h, regime] = k.split('|'); const nn = mean(a.map(x => clip(x.nn))), op = mean(a.map(x => clip(x.opp))), edge = nn - op;
-    return { method, pair, h: +h, regime, n: a.length, netto_avg: round(nn, 3), netto_opposite: round(op, 3), edge: round(edge, 3), hit_rate: round(a.filter(x => x.hit).length / a.length * 100, 1), score: a.length >= (cfg.uor?.gridMinSignals ?? 12) ? scoreFromNetto(edge) : null }; });
+  const grid = gridFromSignals(signals, cfg, dates.at(-1));
   return { generated_at: new Date().toISOString(), model_version: cfg.version, grid, period: { from: dates[startIdx] || null, to: dates.at(-1) || null },
     notes: ['Esiti non sovrapposti: un segnale ogni h sedute per coppia.', 'Entrata al fixing BCE della seduta successiva al segnale; uscita h sedute dopo.', 'Soglie e finestra fisse da config/model.json: nessuna calibrazione sugli esiti valutati.', 'I driver usano solo dati e revisioni disponibili entro il segnale. Per lo storico iniziale FRED si usano i ritardi delle serie. Per l’oro BCRP la prima pubblicazione storica è stimata dopo tre giorni feriali. Le osservazioni nuove conservano il primo avvistamento.', 'Per lo storico iniziale senza archivio delle revisioni si assume che il primo valore coincida con la versione scaricata.', cfg.costs ? 'La griglia sottrae al segnale spread e swap stimati, poi lo confronta con la direzione opposta a costi zero. Hit rate e movimento medio misurano il cambio prima dei costi.' : 'Spread e swap esclusi dai calcoli.', 'Griglia Unit-of-Risk: Netto Number realizzato per segnale direzionale = rendimento / ((escursione contraria + range medio su h sedute) / 2), raggruppato per coppia, orizzonte e regime al momento del segnale (trend/range/misto × volatilità). Valori limitati a [-3, 5] nella media. Edge = Netto medio del segnale meno Netto medio della direzione opposta sugli stessi periodi (zero = nessuna abilità). Score 1-100 = scala del libro applicata all’edge (0-25 edge negativo, 26-50 edge fino a 0,5, 51-75 fino a 1,5, oltre 75 sopra 1,5), solo con almeno ' + (cfg.uor?.gridMinSignals ?? 12) + ' segnali.'],
-    aggregate: agg, detail: res };
+    aggregate: agg, detail: res, signals };
+}
+
+/** Inizio della finestra "recenti" per una sera: gli ultimi `recentYears` anni (mobile, uguale dal vivo e nella ricostruzione). */
+export const recentStart = (day, cfg) => `${+day.slice(0, 4) - (cfg.uor?.recentYears ?? 5)}${day.slice(4)}`;
+const clip = x => Math.max(-3, Math.min(5, x));
+const cellKeys = (s, recent) => { const k = [`${s.method}|${s.pair}|${s.h}|${s.regime}`, `${s.method}|${s.pair}|${s.h}|*`, `${s.method}|*|${s.h}|${s.regime}`, `${s.method}|*|${s.h}|*`]; if (recent) k.push(`${s.method}|${s.pair}|${s.h}|recenti`, `${s.method}|*|${s.h}|recenti`); return k; };
+export function cellRow(key, a, cfg) {
+  const [method, pair, h, regime] = key.split('|'), edge = a.nn / a.n - a.op / a.n;
+  return { method, pair, h: +h, regime, n: a.n, netto_avg: round(a.nn / a.n, 3), netto_opposite: round(a.op / a.n, 3), edge: round(edge, 3), hit_rate: round(a.hit / a.n * 100, 1), score: a.n >= (cfg.uor?.gridMinSignals ?? 12) ? scoreFromNetto(edge) : null };
+}
+/** Griglia della sera `day`: solo segnali con uscita entro quel giorno; "recenti" = segnali degli ultimi recentYears anni. */
+export function gridFromSignals(signals, cfg, day) {
+  const rs = recentStart(day, cfg), acc = new Map();
+  for (const s of signals) {
+    if (s.exit > day) continue;
+    for (const k of cellKeys(s, s.date >= rs)) { let a = acc.get(k); if (!a) acc.set(k, a = { n: 0, nn: 0, op: 0, hit: 0 }); a.n++; a.nn += clip(s.nn); a.op += clip(s.opp); a.hit += s.hit ? 1 : 0; }
+  }
+  return [...acc].map(([k, a]) => cellRow(k, a, cfg));
+}
+/**
+ * Griglia incrementale per la ricostruzione sera per sera: aggiunge i segnali man mano che maturano e toglie dalla finestra
+ * "recenti" quelli più vecchi di recentYears. advance(day) porta la griglia alla sera indicata (giorni crescenti).
+ */
+export class GridAt {
+  constructor(signals, cfg) {
+    this.cfg = cfg; this.byExit = [...signals].sort((a, b) => a.exit.localeCompare(b.exit)); this.p = 0; this.acc = new Map(); this.rec = []; this.day = null;
+  }
+  _add(k, s, sign) { let a = this.acc.get(k); if (!a) this.acc.set(k, a = { n: 0, nn: 0, op: 0, hit: 0 }); a.n += sign; a.nn += sign * clip(s.nn); a.op += sign * clip(s.opp); a.hit += sign * (s.hit ? 1 : 0); if (!a.n) this.acc.delete(k); }
+  advance(day) {
+    const rs = recentStart(day, this.cfg);
+    while (this.p < this.byExit.length && this.byExit[this.p].exit <= day) {
+      const s = this.byExit[this.p++]; for (const k of cellKeys(s, false)) this._add(k, s, 1);
+      if (s.date >= rs) { this.rec.push(s); for (const k of cellKeys(s, true).slice(4)) this._add(k, s, 1); }
+    }
+    this.rec = this.rec.filter(s => { if (s.date >= rs) return true; for (const k of cellKeys(s, true).slice(4)) this._add(k, s, -1); return false; });
+    this.day = day; return this;
+  }
+  get(key) { const a = this.acc.get(key); return a && a.n > 0 ? cellRow(key, a, this.cfg) : undefined; }
 }
 function metrics(arr) {
   const n = arr.length, d = arr.filter(x => x.dir);

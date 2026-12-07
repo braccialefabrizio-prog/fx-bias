@@ -225,6 +225,21 @@
       "maxDays": 10
     }
   },
+  "bis_reer": {
+    "_nota": "Cambio reale effettivo BIS (paniere ampio, mensile). Solo contesto: percentile rispetto alla storia della valuta. Pubblicato verso metà del mese successivo: ogni mese si considera noto 20 giorni dopo la sua fine.",
+    "url": "https://stats.bis.org/api/v1/data/WS_EER/M.R.B.{cc}/all?format=csv&startPeriod=1994-01",
+    "codes": {
+      "USD": "US",
+      "EUR": "XM",
+      "GBP": "GB",
+      "JPY": "JP",
+      "CHF": "CH",
+      "CAD": "CA",
+      "AUD": "AU",
+      "NZD": "NZ"
+    },
+    "lagDays": 20
+  },
   "cot": {
     "provider": "CFTC",
     "dataset": "6dca-aqww",

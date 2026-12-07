@@ -29,6 +29,7 @@ export function ideaCard(c, h, cfg) {
     branches: (q.branches || []).map(b => ({ label: b.label, v: b.v })),
     factors: (q.factors || []).map(f => f.t ? { v: f.v, t: f.t } : f),
     warnings: (q.warnings || []).map(w => ({ k: w.k, t: w.t })),
+    availability: c.availability || null,
   };
 }
 

@@ -1,4 +1,6 @@
 // Percorso completo: import CSV -> download fonti -> archivio -> motore -> backtest -> file della dashboard.
+import { estimate, bankAgreement, reerAsOf } from './estimate.js';
+import { decideCards } from './decide.js';
 import { fetchMacroCb, loadMacroCb } from './macrocb.js';
 import { intradayReaction } from './dukascopy.js';
 import fs from 'node:fs';
@@ -117,56 +119,19 @@ export async function main() {
   log('segnali', R.signals.length, 'al', R.asOf, sameDay ? '(già registrati per questa seduta)' : '');
 
   // view delle banche: consenso per valuta e orizzonte, bias di coppia, idee, conferme da tassi e COT
-  const BV = loadBankViews();
-  const BL = buildBankLayer(BV, R.asOf, R.cards, src.bank_views?.maxAgeDays);
-  health.bank_views = { count: BV.length, banks: BL.banks, export: loadBankViewsMeta() };
-  // premio di posizionamento sui tassi: banche contro pricing (The Global Macro Edge, cap. 12 e 18)
-  const MP = ratesPremium(BV, R.asOf, src.bank_views?.mppMaxAgeDays ?? 35);
-  for (const c of R.cards) mppNotes(c, MP, cfg.horizons);
-  if (R.uor) R.uor.mpp = MP;
-
   const t0 = Date.now(); const BT = runBacktest(S, cfg); log('backtest', BT.detail.length, 'righe in', Date.now() - t0, 'ms');
-  // score Unit-of-Risk: Netto Number medio storico della coppia nel regime attuale (griglia del backtest), per orizzonte
   const G = new Map((BT.grid || []).map(g => [`${g.method}|${g.pair}|${g.h}|${g.regime}`, g]));
+  // view delle banche, pricing, score, strategia, scenari e stelle: stessa funzione della ricostruzione storica
+  const { BL, BV } = decideCards(R, S, cfg, { now, bankRecords: loadBankViews(), bankMaxAge: src.bank_views?.maxAgeDays, mppMaxAge: src.bank_views?.mppMaxAgeDays ?? 35, G });
+  health.bank_views = { count: BV.length, banks: BL.banks, export: loadBankViewsMeta() };
+  // contesto (non entra nelle stelle): cambio reale BIS, accordo tra le banche; stima calibrata per le coppie operative
+  const CAL = readJson(path.join(ROOT, 'config', 'calibration.json'), null), AGR = bankAgreement(BV, R.asOf, src.bank_views?.maxAgeDays);
   for (const c of R.cards) {
-    c.score = {};
-    for (const h of cfg.horizons) {
-      if (!c.method || !c.uor) { c.score[h] = null; continue; }
-      const cell = G.get(`${c.method}|${c.pair}|${h}|${c.uor.regime}`), all = G.get(`${c.method}|${c.pair}|${h}|*`);
-      const use = cell?.score != null ? cell : all?.score != null ? all : null;
-      c.score[h] = use ? { score: use.score, edge: use.edge, netto_avg: use.netto_avg, hit_rate: use.hit_rate, n: use.n, regime: use.regime === '*' ? 'tutti i regimi' : use.regime, fallback: use === all } : null;
-    }
+    c.reer = { [c.base]: reerAsOf(S.series['reer.' + c.base], R.signalInstant), [c.quote]: reerAsOf(S.series['reer.' + c.quote], R.signalInstant) };
+    c.bank_agreement = { [c.base]: AGR[c.base] || null, [c.quote]: AGR[c.quote] || null };
+    c.estimate = Object.fromEntries(cfg.horizons.map(h => { const b = c.strategy[h]?.best; return [h, c.strategy[h]?.operativo && b ? estimate({ strategy: b.strategy, h: +h, card: { branches: c.quality[h]?.branches || [], warnings: c.quality[h]?.warnings || [] } }, CAL, now) : null]; }));
   }
-
-  // Strategy Grid: per ogni coppia e orizzonte, la strategia con più edge storico nel regime attuale (tassi, flussi, ritorno alla media)
-  const minOp = cfg.uor?.minScoreOperativo ?? 26, dOf = st => st === 'rialzista' ? 1 : st === 'ribassista' ? -1 : 0;
-  const cellFor = (strat, pair, h, regime) => { const a = G.get(`${strat}|${pair}|${h}|${regime}`), b = G.get(`${strat}|${pair}|${h}|*`); const mn = cfg.uor?.minSignalsOperativo ?? 30; return a?.score != null && a.n >= mn ? a : b?.score != null ? { ...b, fallback: true } : null; };
-  for (const c of R.cards) {
-    c.strategy = {};
-    const px = c.chart?.price || [], i = px.length - 1;
-    for (const h of cfg.horizons) {
-      const cands = [];
-      if (c.method && dOf(c.horizons[h].status)) cands.push({ strategy: c.method, dir: dOf(c.horizons[h].status) });
-      if (cfg.uor && i > 40) { const f = flowsSignal(px, i, cfg), m = meanRevSignal(px, i, h, cfg, cfg.uor.mrShockFilter ? c.chart?.D : null); if (f) cands.push({ strategy: 'flussi', dir: f }); if (m) cands.push({ strategy: 'media', dir: m }); }
-      const sg_ = c.uor?.signals; if (sg_) for (const k of ['shock', 'disloc', 'cot']) if (sg_[k]) cands.push({ strategy: k, dir: sg_[k] });
-      for (const k of cands) { const g = c.uor ? cellFor(k.strategy, c.pair, h, c.uor.regime) : null; Object.assign(k, { label: STRATEGY_LABEL[k.strategy], score: g?.score ?? null, edge: g?.edge ?? null, n: g?.n ?? null, hit_rate: g?.hit_rate ?? null, regime: g ? (g.regime === '*' ? 'tutti i regimi' : g.regime) : null, fallback: !!g?.fallback }); }
-      // filtro di robustezza: la strategia deve avere edge positivo anche su tutte le coppie nello stesso regime (no scelta fortunata sulla singola coppia)
-      // e deve avere edge positivo anche negli anni recenti (da recentFrom), su tutte le coppie: un vantaggio sparito non si usa
-      for (const k of cands) { const gl = G.get(`${k.strategy}|*|${h}|${c.uor?.regime}`) || G.get(`${k.strategy}|*|${h}|*`), rc = G.get(`${k.strategy}|*|${h}|recenti`); k.global_edge = gl?.edge ?? null; k.recent_edge = rc?.edge ?? null; k.robust = gl?.edge != null && gl.edge > 0 && rc?.edge != null && rc.edge > 0 && (k.n ?? 0) >= (cfg.uor?.minSignalsOperativo ?? 30); }
-      const ranked = cands.filter(k => k.score != null && k.robust).sort((a, b) => b.score - a.score);
-      const best = ranked[0] || null;
-      c.strategy[h] = { best, operativo: !!best && best.score >= minOp, candidates: cands, regime: c.uor?.regime || null };
-    }
-  }
-  // quadro di lettura rapida: scenari sugli eventi, livelli di prezzo, convinzione per orizzonte
   const intraday = !!process.env.FXB_INTRADAY;
-  for (const c of R.cards) {
-    c.bank_bias = BL.pairs[c.pair]?.bias || null;
-    c.scenarios = eventScenarios(c, S.events, now);
-    c.levels = priceLevels(c);
-    c.invalid = [...(c.invalid || []), ...levelNotes(c, c.levels)];
-    c.quality = Object.fromEntries(cfg.horizons.map(h => [h, conviction(c, h, cfg)]));
-  }
   const journalDir = path.join(DATA(), 'briefings');
   const todayRome = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome' }).format(new Date(now));
   const scheduledClose = env.GITHUB_EVENT_NAME === 'schedule' && !intraday;
@@ -178,7 +143,12 @@ export async function main() {
   // registro delle idee: si aggiorna solo con il fixing ufficiale della sera (idempotente sullo stesso giorno)
   const ideasPath = path.join(DATA(), 'ideas.json');
   let ledger = readJson(ideasPath, { ideas: [] });
-  if (finalize) { ledger = updateIdeas(ledger, R.cards, cfg, { day: R.asOf, now, model: cfg.version }); writeJson(ideasPath, ledger); }
+  if (finalize) {
+    ledger = updateIdeas(ledger, R.cards, cfg, { day: R.asOf, now, model: cfg.version });
+    // la stima si scrive una sola volta, alla nascita dell'idea, prima di conoscerne l'esito (verifica dal vivo)
+    for (const x of ledger.ideas) if (!x.estimate && x.signal_day === R.asOf) x.estimate = estimate(x, CAL, now);
+    writeJson(ideasPath, ledger);
+  }
   writeJson(path.join(OUT, 'ideas.json'), { updated_at: ledger.updated_at || null, as_of: R.asOf, official: finalize, rules: ledger.rules || null,
     open: ledger.ideas.filter(x => x.status !== 'chiusa').map(x => { const u = thesisUpdate(x, R.cards.find(c => c.pair === x.pair), cfg, R.signalInstant); const y = { ...x, update: u }; return { ...y, text: ideaText(y) }; }),
     closed: ledger.ideas.filter(x => x.status === 'chiusa').slice(-300).reverse(), scorecard: scorecard(ledger.ideas) });
@@ -215,7 +185,7 @@ export async function main() {
       active: b.active, state: b.record.state, reason: b.record.reason, action: b.action, due: b.record.window.due, remaining: b.remaining,
       change: b.record.change, opened_at: b.record.opened_at, levels: b.record.levels, fallback: b.record.fallback
     }])),
-    quality: c.quality, strategy: c.strategy, levels: c.levels, scenarios: c.scenarios.filter(e => e.top).slice(0, 3),
+    quality: c.quality, strategy: c.strategy, estimate: c.estimate, reer: c.reer, bank_agreement: c.bank_agreement, levels: c.levels, scenarios: c.scenarios.filter(e => e.top).slice(0, 3),
     score: c.score, mpp: c.mpp?.pair_score ?? null, regime_uor: c.uor?.regime || null, flows: c.uor ? Object.fromEntries(cfg.horizons.map(h => [h, c.uor.flows[h]])) : null, driver_broken: !!c.uor?.driver?.broken,
     next_event: c.events.filter(e => !e.none).sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0] || null,
     banks: (c.banks || []).filter(x => x.idea && x.idea.status !== 'chiusa' && !x.stale).map(x => ({ bank: x.bank, dir: x.idea.pair_dir, status: x.idea.status, date: x.date })),
@@ -237,7 +207,8 @@ export async function main() {
   writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, surprise: R.surprise || null, terms_of_trade: R.terms_of_trade || null, cb_tone: R.cb_tone || null, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
-  writeJson(path.join(OUT, 'backtest.json'), { ...BT, demo: args.has('--demo') });
+  if (CAL) writeJson(path.join(OUT, 'calibration.json'), { ...CAL, live: { ...CAL.live, wP: undefined, wR: undefined } });
+  writeJson(path.join(OUT, 'backtest.json'), { ...BT, signals: undefined, demo: args.has('--demo') });
   writeJson(path.join(OUT, 'health.json'), health);
   log('dashboard aggiornata in', path.relative(ROOT, OUT) || OUT);
   const failed = health.sources.filter(x => x.status === 'errore').length;
