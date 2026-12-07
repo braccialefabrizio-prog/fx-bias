@@ -17,7 +17,7 @@ async function get(path) {
   if (!r.ok) throw new Error(path + ' ' + r.status);
   return edition[path] = await r.json();
 }
-const state = { ccy: '', h: '5', dir: '', div: false, ctx: false };
+const state = { ccy: '', h: '5', dir: '', div: false, ctx: false, sMode: '5', sWin: 60, sHi: '' };
 try { Object.assign(state, JSON.parse(localStorage.getItem('fxb-filters') || '{}')); } catch {}
 
 new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while (p = p.previousElementSibling) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document, { childList: true, subtree: true });
@@ -91,6 +91,7 @@ function viewRanking(L) {
    <label class="hsel">Orizzonte<select id="f-h0">${H.map(x => `<option value="${x}"${String(x) === h ? ' selected' : ''}>${x} sedute</option>`).join('')}</select></label></div>
   ${quadro(L, h)}
   <div id="changes"></div>
+  ${L.uor?.strength_path ? `<div class="blk" id="sbox"></div>` : ''}
   <details class="ctx" id="ctx"${state.ctx ? ' open' : ''}><summary><b>Contesto: le 28 coppie</b> <span class="mut small">· lettura grezza di tassi, banche e flussi, non sono segnali operativi</span></summary>
   <p class="mut small">Ordinate per intensità del repricing dei tassi attesi a ${h} sedute (z = variazione del differenziale divisa per la sua deviazione standard a ${L.model.volWindow} sedute; soglie ±${L.model.thresholds.bullish}). Seguire da sola la lettura dei tassi non ha dato vantaggio nel backtest: lo score indica l’edge storico del segnale tassi su ogni coppia.</p>
   <div class="sum"><div><b class="up">${cnt('rialzista')}</b><span>rialziste a ${h} sedute</span></div><div><b class="dn">${cnt('ribassista')}</b><span>ribassiste</span></div><div><b>${cnt('neutrale')}</b><span>neutrali</span></div><div><b>${cnt('dati_insufficienti')}</b><span>dati insufficienti</span></div></div>
@@ -337,7 +338,7 @@ function csvToObjs(text) {
 function after(h, L) {
   if (/^[A-Z]{6}$/.test(h)) get(`data/pairs/${h}.json`).then(drawChart);
   if (h === 'classifica') renderChanges();
-  const save = () => { try { localStorage.setItem('fxb-filters', JSON.stringify({ ccy: state.ccy, h: state.h, dir: state.dir, div: state.div, ctx: state.ctx })); } catch {} };
+  const save = () => { try { localStorage.setItem('fxb-filters', JSON.stringify({ ccy: state.ccy, h: state.h, dir: state.dir, div: state.div, ctx: state.ctx, sMode: state.sMode, sWin: state.sWin })); } catch {} };
   const on = (id, ev, f) => $(id)?.addEventListener(ev, f);
   on('#f-ccy', 'change', e => { state.ccy = e.target.value; save(); route(); });
   on('#f-h', 'change', e => { state.h = e.target.value; save(); route(); });
@@ -346,6 +347,7 @@ function after(h, L) {
   document.querySelectorAll('button.copy').forEach(b => b.addEventListener('click', () => { navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = 'Copiato'; }); }));
   on('#f-h0', 'change', e => { state.h = e.target.value; save(); route(); });
   on('#ctx', 'toggle', e => { state.ctx = e.target.open; save(); });
+  if ($('#sbox')) drawStrength(L, save);
   on('#bt-pair', 'change', e => { state.btPair = e.target.value; route(); });
   document.querySelectorAll('tr[data-go]').forEach(tr => tr.addEventListener('click', e => { if (!e.target.closest('a')) location.hash = tr.dataset.go; }));
   on('#imp-type', 'change', e => { state.imp = e.target.value; route(); });
@@ -385,6 +387,57 @@ function uorBlock(c, H) {
    <dl class="kv" style="margin-top:8px"><dt>Regime prezzo</dt><dd>${esc(u.state?.state || 'n.d.')} · volatilità ${esc(u.vol?.state || 'n.d.')}${u.vol?.pct != null ? ` (${u.vol.pct}° perc.)` : ''}</dd>
    <dt>Driver tassi</dt><dd>${u.driver ? `ρ ${u.driver.short} a 20 sedute, ${u.driver.long} a 100${u.driver.broken ? ' · <b class="dn">scollegato</b>' : ''}` : 'n.d.'}</dd>
    ${u.breakout ? `<dt>Breakout</dt><dd>${sg(u.breakout.r1, 2)} range medi nell'ultima seduta dopo una fase compressa</dd>` : ''}</dl></div>`;
+}
+
+/* ---------- forza delle valute nel tempo (grafico a linee) ---------- */
+const CCY_COL = { USD: '#2563eb', EUR: '#16a34a', GBP: '#9333ea', JPY: '#dc2626', CHF: '#db2777', CAD: '#ea580c', AUD: '#0891b2', NZD: '#ca8a04' };
+function drawStrength(L, save) {
+  const box = $('#sbox'), P = L.uor.strength_path; if (!box || !P) return;
+  const modes = [...Object.keys(P.roll).map(h => [h, `Forza a ${h} sedute`]), ['cum', 'Percorso cumulato']];
+  const render = () => {
+    const n = Math.min(+state.sWin, P.dates.length), off = P.dates.length - n, dates = P.dates.slice(off);
+    const data = Object.fromEntries(Object.keys(CCY_COL).map(c => {
+      let v = (state.sMode === 'cum' ? P.cum[c] : P.roll[state.sMode]?.[c]) || [];
+      v = v.slice(off); if (state.sMode === 'cum' && v.length) { const b = v[0] ?? 0; v = v.map(x => x == null ? null : +(x - b).toFixed(2)); }
+      return [c, v];
+    }));
+    const all = Object.values(data).flat().filter(x => x != null), lo = Math.min(0, ...all), hi = Math.max(0, ...all), pad = (hi - lo) * 0.08 || 0.5;
+    const W = Math.max(320, Math.min(box.clientWidth || 900, 1100)), Hh = 320, l = 40, r = 78, t = 12, b = 26;
+    const x = i => l + (W - l - r) * (n > 1 ? i / (n - 1) : 0), y = v => t + (Hh - t - b) * (1 - (v - (lo - pad)) / ((hi + pad) - (lo - pad)));
+    const step = Math.max(1, Math.round(n / (W < 520 ? 4 : 8)));
+    let s = `<svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Forza delle valute">`;
+    for (const v of [lo, hi].filter(v => Math.abs(v) > (hi - lo) * 0.08)) s += `<line x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${l - 6}" y="${y(v) + 4}" font-size="11" text-anchor="end" fill="var(--mut)">${v.toFixed(1)}</text>`;
+    s += `<line x1="${l}" x2="${W - r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--mut)" stroke-width="1"/><text x="${l - 6}" y="${y(0) + 4}" font-size="11" text-anchor="end" fill="var(--mut)">0</text>`;
+    dates.forEach((d, i) => { if (i % step === 0 || i === n - 1) s += `<text x="${x(i)}" y="${Hh - 8}" font-size="11" text-anchor="middle" fill="var(--mut)">${d.slice(8, 10)}/${d.slice(5, 7)}</text>`; });
+    const ends = [];
+    for (const [c, v] of Object.entries(data)) {
+      const pts = v.map((val, i) => val == null ? null : `${x(i).toFixed(1)},${y(val).toFixed(1)}`).filter(Boolean); if (!pts.length) continue;
+      const dim = state.sHi && state.sHi !== c;
+      s += `<polyline points="${pts.join(' ')}" fill="none" stroke="${CCY_COL[c]}" stroke-width="${state.sHi === c ? 3 : 2}" opacity="${dim ? 0.15 : 1}" stroke-linejoin="round"/>`;
+      const lv = [...v].reverse().find(z => z != null); ends.push({ c, y: y(lv), v: lv, dim });
+    }
+    ends.sort((a, b) => a.y - b.y); for (let k = 1; k < ends.length; k++) if (ends[k].y - ends[k - 1].y < 12) ends[k].y = ends[k - 1].y + 12;
+    for (const e of ends) s += `<text x="${W - r + 6}" y="${e.y + 4}" font-size="11" font-weight="600" fill="${CCY_COL[e.c]}" opacity="${e.dim ? 0.3 : 1}" data-c="${e.c}" style="cursor:pointer">${e.c} ${e.v > 0 ? '+' : ''}${e.v.toFixed(1)}</text>`;
+    s += `<line id="sx" x1="0" x2="0" y1="${t}" y2="${Hh - b}" stroke="var(--mut)" visibility="hidden"/></svg>`;
+    box.innerHTML = `<h2>Forza delle valute</h2>
+      <div class="seg">${modes.map(([k, lab]) => `<button data-m="${k}" class="${state.sMode === k ? 'on' : ''}">${lab}</button>`).join('')}
+       <span class="sep"></span>${[20, 60].map(w => `<button data-w="${w}" class="${+state.sWin === w ? 'on' : ''}">${w} sedute</button>`).join('')}</div>
+      <div class="schart">${s}<div class="stip" hidden></div></div>
+      <p class="small mut">${state.sMode === 'cum' ? 'Percorso: somma dei movimenti giornalieri di ogni valuta contro le altre 7, in range medi, da inizio finestra. Mostra chi ha guadagnato terreno e quando.' : `Forza a ${state.sMode} sedute calcolata giorno per giorno (media del Roney Ratio delle 7 coppie): sopra zero la valuta è comprata, sotto è venduta. Segui l’inclinazione per vedere se la forza cresce o si esaurisce.`} Clic sul nome di una valuta per evidenziarla. Solo contesto: il flusso a 5 o 20 sedute da solo non ha dato vantaggio nel backtest.</p>`;
+    box.querySelectorAll('[data-m]').forEach(bt => bt.onclick = () => { state.sMode = bt.dataset.m; save(); render(); });
+    box.querySelectorAll('[data-w]').forEach(bt => bt.onclick = () => { state.sWin = +bt.dataset.w; save(); render(); });
+    box.querySelectorAll('text[data-c]').forEach(tx => tx.onclick = () => { state.sHi = state.sHi === tx.dataset.c ? '' : tx.dataset.c; render(); });
+    const svg = box.querySelector('svg'), tip = box.querySelector('.stip'), sx = svg.querySelector('#sx');
+    svg.addEventListener('mousemove', ev => {
+      const rc = svg.getBoundingClientRect(), px = (ev.clientX - rc.left) * W / rc.width, i = Math.max(0, Math.min(n - 1, Math.round((px - l) / ((W - l - r) / Math.max(1, n - 1)))));
+      sx.setAttribute('x1', x(i)); sx.setAttribute('x2', x(i)); sx.setAttribute('visibility', 'visible');
+      const rows = Object.entries(data).map(([c, v]) => [c, v[i]]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]);
+      tip.innerHTML = `<b>${dIt(dates[i])}</b><br>${rows.map(([c, v]) => `<span style="color:${CCY_COL[c]}">■</span> ${c} ${v > 0 ? '+' : ''}${v.toFixed(2)}`).join('<br>')}`;
+      tip.hidden = false; tip.style.left = Math.min(rc.width - 150, (ev.clientX - rc.left) + 12) + 'px';
+    });
+    svg.addEventListener('mouseleave', () => { sx.setAttribute('visibility', 'hidden'); tip.hidden = true; });
+  };
+  render();
 }
 
 /* ---------- quadro dei bias: lettura in pochi secondi ---------- */

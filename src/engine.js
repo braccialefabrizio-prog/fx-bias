@@ -357,7 +357,7 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
   const macroNow = Object.fromEntries(cfg.currencies.map(c => [c, macroContext(S.macro, c, fromMacro, T, cfg)]));
   const macroAlerts = Object.fromEntries(cfg.currencies.map(c => [c,
     macroEventReactions(macroNow[c], allPrices, dates, last, cfg, T, S.macroIntraday || [])]));
-  const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T) : null;
+  const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T, dates) : null;
   const TOT = termsOfTrade(ctx, dates, last, cfg);
   const CBT = cbToneAsOf(S.cbTone || [], T, cfg);
   const SURP = Object.fromEntries(cfg.currencies.map(c => [c, surpriseIndex(S.macro || [], c, T, cfg)]));
@@ -393,10 +393,24 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
 }
 /* ---------- moduli Unit-of-Risk (The Global Macro Edge) ---------- */
 export function cotRows(cot, ccy) { return cotIndex(cot)[ccy] || []; }
-function globalUor(S, cfg, ctx, allPrices, i, T) {
+/** Percorso della forza delle valute nelle ultime `n` sedute: forza a h sedute giorno per giorno (Roney medio delle 7 coppie)
+ *  e percorso cumulato (somma dei movimenti giornalieri del paniere in range medi), per il grafico a linee del sito. */
+export function strengthPath(allPrices, dates, i, cfg, n = 60) {
+  const from = Math.max(cfg.uor.riskLookback + 25, i - n + 1), idx = []; for (let k = from; k <= i; k++) idx.push(k);
+  const roll = Object.fromEntries(cfg.horizons.map(h => [h, Object.fromEntries(cfg.currencies.map(c => [c, []]))]));
+  const cum = Object.fromEntries(cfg.currencies.map(c => [c, []])), run = Object.fromEntries(cfg.currencies.map(c => [c, 0]));
+  for (const k of idx) {
+    for (const h of cfg.horizons) for (const x of currencyStrength(allPrices, k, h, cfg)) roll[h][x.ccy].push(x.roney);
+    const day = currencyStrength(allPrices, k, 1, cfg);
+    for (const x of day) { if (k > from && x.roney != null) run[x.ccy] += x.roney; cum[x.ccy].push(round(run[x.ccy], 2)); }
+  }
+  return { dates: idx.map(k => dates[k]), roll, cum };
+}
+function globalUor(S, cfg, ctx, allPrices, i, T, dates = null) {
   const audjpy = allPrices.find(p => p.b === 'AUD' && p.q === 'JPY')?.price;
   return { risk: riskRegime(ctx, audjpy, i, cfg), havens: safeHavenTest(ctx, allPrices, i, cfg),
     strength: Object.fromEntries(cfg.horizons.map(h => [h, currencyStrength(allPrices, i, h, cfg)])),
+    strength_path: dates ? strengthPath(allPrices, dates, i, cfg, cfg.uor.strengthPathSessions ?? 60) : null,
     cot: Object.fromEntries(cfg.currencies.map(c => [c, cotState(cotRows(S.cot, c), T, cfg)])) };
 }
 export function pairUor(cfg, price, Draw, i, x = null) {
