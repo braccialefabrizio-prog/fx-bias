@@ -49,12 +49,13 @@ export function validateMacroCb(j) {
     if (!DOCS.includes(r?.doc)) e.push('tipo documento');
     if (![-2, -1, 0, 1, 2].includes(r?.tone)) e.push('tono −2..+2');
     if (r?.tone_prev != null && ![-2, -1, 0, 1, 2].includes(r.tone_prev)) e.push('tono precedente');
+    if (r?.published_at != null && !isIso(r.published_at)) e.push('published_at (ISO con orario)');
     if (!r?.sintesi_sito || words(r.sintesi_sito) > 45) e.push('sintesi_sito (max 45 parole)');
     if (r?.evidenza_sito && words(r.evidenza_sito) > 30) e.push('evidenza_sito (max 30 parole)');
     if (!OFFICIAL.test(host(r?.source_url))) e.push('fonte non ufficiale');
     if (/https?:\/\/(?!\S*(federalreserve|ecb|bankofengland|boj|snb|bankofcanada|rba|rbnz))/i.test(`${r?.sintesi_sito} ${r?.evidenza_sito}`)) e.push('link nel testo');
     if (e.length) { errors.push(`cb ${i}: ${e.join(', ')}`); continue; }
-    cb.push({ cb: r.cb, ccy: CB_CCY[r.cb], date: r.date, doc: r.doc, decision_bp: Number.isFinite(+r.decision_bp) && r.decision_bp !== null ? +r.decision_bp : null,
+    cb.push({ cb: r.cb, ccy: CB_CCY[r.cb], date: r.date, doc: r.doc, published_at: r.published_at ? new Date(r.published_at).toISOString() : null, decision_bp: Number.isFinite(+r.decision_bp) && r.decision_bp !== null ? +r.decision_bp : null,
       tone: r.tone, tone_prev: r.tone_prev ?? null, sintesi_sito: String(r.sintesi_sito).trim(), evidenza_sito: r.evidenza_sito ? String(r.evidenza_sito).trim() : null, source: r.source_url, read_at: r.read_at || null });
   }
   return { macro, cb, errors };
@@ -66,7 +67,8 @@ export function attachConsensus(m, events) {
   const t = Date.parse(m.time_utc);
   const cand = (events || []).filter(e => e.ccy === m.ccy && Math.abs(Date.parse(e.time_utc) - t) <= 90 * 60e3 && (norm(e.title) === norm(m.indicator) || norm(e.title).includes(norm(m.indicator)) || norm(m.indicator).includes(norm(e.title))));
   const ev = cand.find(e => norm(e.title) === norm(m.indicator)) || cand[0];
-  if (!ev) return { ...m, consensus_source: m.consensus != null ? m.consensus_source : null };
+  // senza evento archiviato nel calendario il consenso non è verificabile: il dato si tiene, la sorpresa no
+  if (!ev) return { ...m, consensus: null, consensus_source: 'consenso non verificato' };
   const c = parseFF(ev.consensus), p = parseFF(ev.previous), seenOk = ev.consensus_seen_at && Date.parse(ev.consensus_seen_at) < t;
   return { ...m, indicator: ev.title, consensus: c && seenOk ? c.v : null, previous: m.previous ?? p?.v ?? null, unit: m.unit || c?.unit || p?.unit || '',
     consensus_source: c && seenOk ? `Forex Factory, archiviato il ${ev.consensus_seen_at}` : 'consenso non archiviato prima dell’annuncio' };
@@ -107,11 +109,14 @@ export async function fetchMacroCb(conf, http, log = console.log) {
   return { source: SRC, status: 'errore', message: skipped.join(' · '), fallback: cache ? `in uso ${cache.file}` : 'nessuna copia' };
 }
 
-/** Tono più recente di ogni banca centrale all'istante del segnale, con il cambio rispetto al documento precedente. */
+/** Orario in cui il documento era pubblico: ora ufficiale di pubblicazione, altrimenti ora della prima lettura, altrimenti fine giornata. */
+export const cbKnownAt = r => r.published_at || r.read_at || `${r.date}T23:59:59.000Z`;
+/** Tono più recente di ogni banca centrale all'istante del segnale, con il cambio rispetto al documento precedente.
+ *  Un documento entra solo se era pubblico prima del segnale: un discorso delle 22:10 passa al briefing successivo. */
 export function cbToneAsOf(cbRecords, instant, cfg) {
-  const day = instant.slice(0, 10), out = {}, recentDays = cfg.cbTone?.recentDays ?? 7;
+  const day = instant.slice(0, 10), out = {}, recentDays = cfg.cbTone?.recentDays ?? 7, t = Date.parse(instant);
   for (const [cb, ccy] of Object.entries(CB_CCY)) {
-    const rs = (cbRecords || []).filter(r => r.cb === cb && r.date <= day).sort((a, b) => a.date.localeCompare(b.date));
+    const rs = (cbRecords || []).filter(r => r.cb === cb && Date.parse(cbKnownAt(r)) <= t).sort((a, b) => cbKnownAt(a).localeCompare(cbKnownAt(b)));
     if (!rs.length) { out[ccy] = null; continue; }
     const cur = rs.at(-1), prev = rs.length > 1 ? rs.at(-2) : null, before = cur.tone_prev ?? prev?.tone ?? null;
     const age = (Date.parse(day) - Date.parse(cur.date)) / 864e5;

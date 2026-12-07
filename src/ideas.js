@@ -91,6 +91,39 @@ export function updateIdeas(ledger, cards, cfg, { day, now, model }) {
   return { updated_at: now, rules: { stopRange, entry: 'fixing successivo al segnale', exit: 'h sedute o stop ai fixing', costs: 'spread e ricarico swap' }, ideas };
 }
 
+/**
+ * Aggiornamento della tesi di un'idea aperta: cosa è successo dopo il segnale (dati macro sulle due valute, cambi di tono
+ * delle banche centrali, stelle, prezzo), prossima verifica in calendario e sedute rimaste. Solo dati noti all'istante del segnale.
+ */
+export function thesisUpdate(x, c, cfg, instant) {
+  if (!c) return null;
+  const P = x.pair.slice(0, 3) + '/' + x.pair.slice(3), from = x.opened_at || `${x.signal_day}T21:00:00.000Z`, t = Date.parse(instant);
+  const side = ccy => ccy === c.base ? x.dir : -x.dir, notes = []; let score = 0;
+  for (const [ccy, s] of Object.entries(c.surprise || {})) for (const it of s?.items || []) {
+    const ts = Date.parse(it.time_utc); if (ts <= Date.parse(from) || ts > t || !it.score) continue;
+    const v = Math.sign(it.score) * side(ccy); score += v;
+    notes.push(`${ccy} ${it.indicator} ${it.score > 0 ? 'sopra' : 'sotto'} attese (${v > 0 ? 'a favore' : 'contro'})`);
+  }
+  for (const [ccy, tn] of Object.entries(c.cb_tone || {})) {
+    if (!tn?.change) continue;
+    const ts = Date.parse(tn.date); if (ts < Date.parse(from.slice(0, 10))) continue;
+    const v = Math.sign(tn.change) * side(ccy); score += v;
+    notes.push(`${tn.cb} più ${tn.change > 0 ? 'falco' : 'colomba'} (${v > 0 ? 'a favore' : 'contro'})`);
+  }
+  const s0 = x.card?.stars ?? 0, s1 = c.quality?.[x.h]?.stars;
+  if (s1 != null && s1 !== s0) { score += Math.sign(s1 - s0); notes.push(`stelle ${s0} → ${s1}`); }
+  const nearStop = x.last_r != null && x.last_r <= -(cfg.ideas?.warnR ?? 0.6);
+  const verdict = nearStop ? 'indebolita' : score > 0 ? 'rafforzata' : score < 0 ? 'indebolita' : 'invariata';
+  const next = [...(c.scenarios || []), ...(c.events || [])].filter(e => e?.time_utc && Date.parse(e.time_utc) > t && (e.top || /high/i.test(e.impact || '')))
+    .sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0];
+  const left = x.status === 'aperta' ? Math.max(0, x.h - (x.sessions || 0)) : x.h;
+  const nextTxt = next ? `prossima verifica: ${next.ccy} ${next.title} (${next.time_utc.slice(0, 10)})` : 'nessun evento chiave in calendario';
+  const text = [`${P} · tesi ${verdict}`, notes.length ? notes.join('; ') : 'nessuna nuova uscita rilevante dopo il segnale',
+    nearStop ? `prezzo vicino all'invalidazione (${x.last_r}R)` : null, nextTxt,
+    x.status === 'aperta' ? `restano ${left} delle ${x.h} sedute` : 'ingresso al prossimo fixing'].filter(Boolean).join(' · ');
+  return { verdict, score, notes, next: next ? { ccy: next.ccy, title: next.title, time_utc: next.time_utc } : null, sessions_left: left, text };
+}
+
 /** Pagella delle idee chiuse: complessiva e per strategia, stelle, orizzonte, ramo e avviso. */
 export function scorecard(ideas) {
   const closed = ideas.filter(x => x.status === 'chiusa' && x.r != null);
@@ -111,6 +144,7 @@ export function scorecard(ideas) {
 export function ideaText(x) {
   const c = x.card || {}, side = x.dir > 0 ? 'LONG' : 'SHORT', pair = x.pair.slice(0, 3) + '/' + x.pair.slice(3);
   const lines = [`${side} ${pair} · ${x.h} sedute · ${'★'.repeat(c.stars || 0)}${'☆'.repeat(4 - (c.stars || 0))}`, `Tesi: ${c.thesis}`];
+  if (x.update?.text) lines.push(`Aggiornamento: ${x.update.text}`);
   if (c.priced?.length) lines.push(`Prezzato: ${c.priced.join('; ')}`);
   if (c.catalyst) lines.push(`Catalizzatore: ${c.catalyst.ccy} ${c.catalyst.title} (${c.catalyst.time_utc.slice(0, 10)})`);
   if (c.positioning) lines.push(`Posizionamento: ${c.positioning}`);

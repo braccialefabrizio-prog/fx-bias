@@ -152,6 +152,20 @@ export function retailAsOf(retail, pair, instant) {
 
 /* ---------- macro ---------- */
 const POLARITY = s => /disoccup|unemploy|claims|sussidi/i.test(s) ? -1 : 1;
+/**
+ * σ della sorpresa di un indicatore: finché lo storico è corto si parte da una σ stimata per tipo di dato (config macro.sigmaPriors,
+ * nella stessa scala del consenso del calendario: "92K" = 92), e la si mescola con quella misurata man mano che arrivano uscite:
+ * peso della misurata = n / fullObs. Da fullObs uscite in poi conta solo la misurata. Senza stima e con meno di 6 uscite: nessuna σ.
+ */
+export function surpriseSigma(m, hist, cfg) {
+  const full = cfg.macro.sigmaFullObs ?? 12, n = hist.length, emp = n >= 2 ? std(hist) : null;
+  const pr = (cfg.macro.sigmaPriors || []).find(p => (!p.ccy || p.ccy === m.ccy) && new RegExp(p.match, 'i').test(m.indicator))?.sigma ?? null;
+  if (emp && n >= full) return { sd: emp, src: 'misurata' };
+  if (pr != null && emp) { const w = n / full; return { sd: w * emp + (1 - w) * pr, src: 'mista' }; }
+  if (pr != null) return { sd: pr, src: 'stimata' };
+  if (emp && n >= 6) return { sd: emp, src: 'misurata' };
+  return { sd: null, src: null };
+}
 export function macroContext(macro, ccy, fromInstant, instant, cfg) {
   const out = [];
   const cutoff = Date.parse(instant), since = Date.parse(fromInstant);
@@ -161,9 +175,9 @@ export function macroContext(macro, ccy, fromInstant, instant, cfg) {
     const hist = macro.filter(x => x.ccy === ccy && x.indicator === m.indicator && Date.parse(x.time_utc) < released && x.consensus != null && x.actual != null)
       .sort((a, b) => Date.parse(a.time_utc) - Date.parse(b.time_utc)).slice(-cfg.macro.surpriseLookbackObs).map(x => x.actual - x.consensus);
     const surprise = m.consensus != null ? m.actual - m.consensus : null;
-    const sd = hist.length >= 6 ? std(hist) : null;
+    const { sd, src: sigma_source } = surpriseSigma(m, hist, cfg);
     const zs = surprise != null && sd ? surprise / sd : null;
-    out.push({ ...m, surprise: round(surprise, 3), surprise_z: round(zs, 2), hist_n: hist.length,
+    out.push({ ...m, surprise: round(surprise, 3), surprise_z: round(zs, 2), hist_n: hist.length, sigma: round(sd, 3), sigma_source,
       tone: surprise == null ? null : Math.sign(surprise) * POLARITY(m.indicator) > 0 ? 'hawkish' : Math.sign(surprise) * POLARITY(m.indicator) < 0 ? 'dovish' : 'in linea',
       revision: m.previous != null && m.previous_revised != null && m.previous_revised !== m.previous ? round(m.previous_revised - m.previous, 3) : null });
   }
@@ -180,14 +194,14 @@ export function surpriseIndex(macro, ccy, instant, cfg) {
   const conf = cfg.surpriseIndex || {}, win = conf.windowDays ?? 90, hl = conf.halfLifeDays ?? 30, t = Date.parse(instant);
   const rel = macroContext(macro, ccy, new Date(t - win * 864e5).toISOString(), instant, cfg).filter(m => m.surprise != null);
   if (!rel.length) return null;
-  let num = 0, den = 0, zN = 0; const items = [];
+  let num = 0, den = 0, zN = 0, est = 0; const items = [];
   for (const m of rel) {
     const pol = POLARITY(m.indicator), s = m.surprise_z != null ? Math.max(-3, Math.min(3, m.surprise_z)) * pol : Math.sign(m.surprise) * pol;
     const age = (t - Date.parse(m.time_utc)) / 864e5, w = Math.pow(0.5, age / hl);
-    num += w * s; den += w; if (m.surprise_z != null) zN++;
+    num += w * s; den += w; if (m.surprise_z != null) zN++; if (m.sigma_source === 'stimata' || m.sigma_source === 'mista') est++;
     items.push({ indicator: m.indicator, period: m.period, time_utc: m.time_utc, score: round(s, 2) });
   }
-  return { value: round(num / den, 2), n: rel.length, n_sigma: zN, items: items.sort((a, b) => b.time_utc.localeCompare(a.time_utc)).slice(0, 6) };
+  return { value: round(num / den, 2), n: rel.length, n_sigma: zN, n_sigma_estimated: est, items: items.sort((a, b) => b.time_utc.localeCompare(a.time_utc)).slice(0, 6) };
 }
 
 const comparableSurprise = (m, cfg) => m.surprise_z == null

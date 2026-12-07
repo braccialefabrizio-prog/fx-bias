@@ -172,3 +172,13 @@ test('registro idee: ingresso al fixing successivo, stop, scadenza, pausa dopo l
   const S = scorecard(L.ideas); assert.equal(S.all.n, 1); assert.equal(S.all.stops, 1);
   assert.match(ideaText(x), /LONG EUR\/USD/);
 });
+test('aggiornamento della tesi: invariata, dati contro, sedute rimaste', async () => {
+  const { thesisUpdate } = await import('../src/ideas.js');
+  const x = { pair: 'AUDCAD', h: 5, dir: 1, status: 'aperta', sessions: 2, last_r: 0.1, opened_at: '2026-12-04T21:45:00Z', signal_day: '2026-12-04', card: { stars: 2 } };
+  const c = { base: 'AUD', quote: 'CAD', quality: { 5: { stars: 2 } }, scenarios: [{ ccy: 'AUD', title: 'Cash Rate', time_utc: '2026-12-08T03:30:00Z', top: true }], surprise: { AUD: null, CAD: { items: [] } } };
+  let u = thesisUpdate(x, c, cfgD, '2026-12-07T21:00:00Z');
+  assert.equal(u.verdict, 'invariata'); assert.match(u.text, /nessuna nuova uscita.*Cash Rate.*restano 3 delle 5 sedute/);
+  c.surprise.CAD.items = [{ indicator: 'Employment Change', time_utc: '2026-12-05T13:30:00Z', score: 1.5 }];
+  u = thesisUpdate(x, c, cfgD, '2026-12-07T21:00:00Z');
+  assert.equal(u.verdict, 'indebolita'); assert.match(u.text, /CAD Employment Change sopra attese \(contro\)/);
+});

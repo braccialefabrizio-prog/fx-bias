@@ -11,7 +11,7 @@ import { computeAll, driverTimeline } from './engine.js';
 import { runBacktest } from './backtest.js';
 import { addDays, signalInstant } from './util.js';
 import { makeBriefings, recentJournal, saveEdition } from './briefing.js';
-import { updateIdeas, scorecard, ideaText } from './ideas.js';
+import { updateIdeas, scorecard, ideaText, thesisUpdate } from './ideas.js';
 import { loadReports } from './reports.js';
 import { ratesPremium, mppNotes } from './mpp.js';
 import { priceLevels, eventScenarios, conviction, levelNotes } from './quadro.js';
@@ -91,7 +91,7 @@ export async function main() {
     health.sources.push(await fetchMacroCb(src.macro_cb, http, log));
     // effettivi letti la sera: entrano nell'archivio macro con la stessa chiave dell'import CSV
     const MC = loadMacroCb();
-    if (MC.macro?.length) mergeRecords('macro', MC.macro.map(r => ({ ccy: r.ccy, indicator: r.indicator, period: r.period, time_utc: r.time_utc, consensus: r.consensus, actual: r.actual, previous: r.previous, previous_revised: r.previous_revised, unit: r.unit, consensus_source: r.consensus_source, source: r.source, imported_at: now })), r => `${r.ccy}|${r.indicator}|${r.period}`);
+    if (MC.macro?.length) mergeRecords('macro', MC.macro.map(r => ({ ccy: r.ccy, indicator: r.indicator, period: r.period, time_utc: r.time_utc, consensus: /^Forex Factory, archiviato/.test(r.consensus_source || '') ? r.consensus : null, actual: r.actual, previous: r.previous, previous_revised: r.previous_revised, unit: r.unit, consensus_source: r.consensus_source, source: r.source, imported_at: now })), r => `${r.ccy}|${r.indicator}|${r.period}`);
     health.sources.push(await fetchMacroIntraday(cfg, src, { now, log }));
   } else health.sources = readJson(path.join(OUT, 'health.json'), {}).sources || [{ source: 'download', status: 'non eseguito', message: 'run offline' }];
 
@@ -180,7 +180,7 @@ export async function main() {
   let ledger = readJson(ideasPath, { ideas: [] });
   if (finalize) { ledger = updateIdeas(ledger, R.cards, cfg, { day: R.asOf, now, model: cfg.version }); writeJson(ideasPath, ledger); }
   writeJson(path.join(OUT, 'ideas.json'), { updated_at: ledger.updated_at || null, as_of: R.asOf, official: finalize, rules: ledger.rules || null,
-    open: ledger.ideas.filter(x => x.status !== 'chiusa').map(x => ({ ...x, text: ideaText(x) })),
+    open: ledger.ideas.filter(x => x.status !== 'chiusa').map(x => { const u = thesisUpdate(x, R.cards.find(c => c.pair === x.pair), cfg, R.signalInstant); const y = { ...x, update: u }; return { ...y, text: ideaText(y) }; }),
     closed: ledger.ideas.filter(x => x.status === 'chiusa').slice(-300).reverse(), scorecard: scorecard(ledger.ideas) });
   // stato delle serie: obsolete, mancanti, proxy
   for (const c of cfg.currencies) for (const id of ['fx.' + c, 'y2.' + c, 'ois.' + c]) {
