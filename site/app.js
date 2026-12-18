@@ -1,3 +1,4 @@
+import { watchLink, watchPage, researchPage, detail } from './watch.js?v=fase4a';
 // Dashboard statica: legge i JSON prodotti dal job e non calcola nulla di nuovo, così ogni numero resta riconducibile agli input.
 import { esc, rome, dIt, fmtPair } from './format.js';
 import { briefingPage, pairBriefings, scenarioText } from './briefing.js?v=donnelly1';
@@ -17,7 +18,7 @@ async function get(path) {
   if (!r.ok) throw new Error(path + ' ' + r.status);
   return edition[path] = await r.json();
 }
-const state = { ccy: '', h: '5', dir: '', div: false, ctx: false, sMode: '5', sWin: 60, sHi: '' };
+const state = { watchH: '5', watchGroup: '', watchCCY: '', sample:'all', ccy: '', h: '5', dir: '', div: false, ctx: false, sMode: '5', sWin: 60, sHi: '' };
 try { Object.assign(state, JSON.parse(localStorage.getItem('fxb-filters') || '{}')); } catch {}
 
 new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while (p = p.previousElementSibling) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document, { childList: true, subtree: true });
@@ -38,6 +39,8 @@ async function route(keepPosition = false) {
     const L = await get('data/latest.json');
     let html;
     if (pairRoute) html = await viewPair(h, L, pairRoute[2]);
+    else if (h === 'watchlist') html = watchPage(L,state.watchH,state.watchGroup,state.watchCCY);
+    else if (h === 'ricerca') html = researchPage(await get('data/research.json'),state.watchH,state.sample);
     else if (h === 'briefing') html = briefingPage(L);
     else if (h === 'idee') html = await viewIdeas();
     else if (h === 'fonti') html = await viewSources();
@@ -46,7 +49,7 @@ async function route(keepPosition = false) {
     else if (h === 'import') html = viewImport();
     else html = viewRanking(L);
     if (version !== renderVersion) return;
-    $('#stamp').innerHTML = `Dati al <b>${dIt(L.as_of)}</b> · segnale ${rome(L.signal_instant)}<br><span style="opacity:.9">modello ${esc(L.model.version)} · aggiornato ${rome(L.generated_at)}</span>`;
+    $('#stamp').innerHTML = `Dati al <b>${dIt(L.as_of)}</b> · ${L.intraday?"anteprima per il":"segnale"} ${rome(L.signal_instant)}<br><span style="opacity:.9">modello ${esc(L.model.version)} · aggiornato ${rome(L.generated_at)}</span>`;
     $('#demo').hidden = !L.demo;
     m.innerHTML = html;
     after(h, L);
@@ -89,7 +92,8 @@ function viewRanking(L) {
   return `<section class="band">
   <div class="head"><div><h1>Bias di oggi</h1><p>Sono operative solo le coppie nel Quadro qui sotto: strategia con vantaggio storico, stelle e avvisi. La tabella delle 28 coppie, più in basso, è contesto e non va letta come segnale.</p></div>
    <label class="hsel">Orizzonte<select id="f-h0">${H.map(x => `<option value="${x}"${String(x) === h ? ' selected' : ''}>${x} sedute</option>`).join('')}</select></label></div>
-  ${quadro(L, h)}
+  ${watchLink(L,h)}
+  ${+h===20?'<p class="wl-empty">Le 20 sedute sono di contesto. La selezione operativa segue le 5 sedute.</p>':quadro(L, h)}
   <div id="changes"></div>
   ${L.uor?.strength_path ? `<div class="blk" id="sbox"></div>` : ''}
   <details class="ctx" id="ctx"${state.ctx ? ' open' : ''}><summary><b>Contesto: le 28 coppie</b> <span class="mut small">· lettura grezza di tassi, banche e flussi, non sono segnali operativi</span></summary>
@@ -157,8 +161,9 @@ async function viewPair(p, L, focusH) {
   <p class="small"><a href="#classifica">← Bias di oggi</a></p>
   <div class="ph"><h1>${fmtPair(p)}</h1>${H.map(h => `<span>${h}s ${chip(c.horizons[h].status)}</span>`).join('')}${c.divergent ? '<span class="flag">Orizzonti divergenti: leggi entrambe le motivazioni</span>' : ''}${c.method_label ? `<span class="chip ${c.method === 'proxy2y' ? 'px' : ''}">${esc(c.method_label)}</span>` : ''}</div>
   ${c.quality ? `<p class="small">${H.map(h => { const q = c.quality[h]; return q?.dir ? `<span class="conv ${q.level}">${starsHtml(q)}&nbsp;${h} sedute: ${CONV[q.level]}</span> ` : ''; }).join('')}</p>${H.map(h => (c.quality[h]?.warnings || []).map(w => `<p class="warn">⚠ ${h} sedute · ${esc(w.t)}</p>`).join('')).join('')}` : ''}
+  ${detail(c)}
   ${pairBriefings(c, L, focusH)}
-  <p class="verdict"><span class="small mut">Lettura del motore tassi</span><br>${verdict}${c.amt_text ? ' ' + esc(c.amt_text.replace(/^Bias macro [^,]+, /, 'Timing: ')) : ''}</p>
+  <p class="verdict"><span class="small mut">Lettura del motore tassi</span><br>${verdict}</p>
   <div class="g2"><div>
    <div class="blk" style="margin-top:0;border:0;padding:0"><h2>Perché ${esc(c.base)} è favorito o sfavorito rispetto a ${esc(c.quote)}</h2>${list(c.why, 'Dati insufficienti per il differenziale.')}</div>
    ${bankLayerBlock(c)}
@@ -168,7 +173,6 @@ async function viewPair(p, L, focusH) {
    <div class="g2" style="gap:16px;margin-top:4px"><div class="blk"><h2>Sostegno al bias dei tassi</h2><div class="pros">${list(c.supports, 'Nessun elemento di contesto a favore.')}</div></div><div class="blk"><h2>Dubbi sul bias dei tassi</h2><div class="cons">${list(c.doubts, 'Nessun elemento di contesto contrario.')}</div></div></div>
    ${c.context?.length ? `<div class="blk"><h2>Contesto</h2>${list(c.context)}</div>` : ''}
   </div><div>
-   <div class="blk" style="margin-top:0"><h2>Timing AMT</h2>${c.amt ? `<div class="amt"><b>${esc(c.amt_text)}</b><dl class="kv" style="margin-top:8px"><dt>VAH</dt><dd>${esc(c.amt.vah)}</dd><dt>POC</dt><dd>${esc(c.amt.poc)}</dd><dt>VAL</dt><dd>${esc(c.amt.val)}</dd><dt>Sessione</dt><dd>${esc(c.amt.session)}</dd><dt>Fonte</dt><dd>${esc(c.amt.source)}, ${rome(c.amt.updated_at)}</dd></dl></div>` : `<p class="mut">Livelli AMT non disponibili per questa coppia.</p>`}</div>
    <div class="blk"><h2>Prossimi eventi</h2><ul>${c.events.map(ev).join('')}</ul>${c.weaken ? `<p class="small">Riesame del segnale tassi: ${esc(c.weaken)}.</p>` : ''}</div>
    ${stratBlock(c, H)}
    ${scenBlock(c, H)}
@@ -291,11 +295,12 @@ async function viewSources() {
 
 /* ---------- validazione ---------- */
 async function calibSection() {
-  let C; try { C = await get('data/calibration.json'); } catch { return ''; }
+  let C; try { C = await get('data/calibration.json'); if (C.unavailable) return '<p>Calibrazione in attesa di dati coerenti con questa versione.</p>'; } catch { return ''; }
   const pct = v => v == null ? '–' : Math.round(v * 100) + '%', rr = v => v == null ? '–' : (v > 0 ? '+' : '') + v.toFixed(2), ci = (c, f) => c && c[0] != null ? `<span class="mut">[${f(c[0])}; ${f(c[1])}]</span>` : '';
   return `<div class="blk"><h2>Ricostruzione storica e calibrazione</h2>
-   <p>Idee ricostruite sera per sera dal 2017 con le sole informazioni di quella sera (archivio troncato, griglia con i soli esiti già chiusi) e valutate con le regole del registro. Verifica fuori campione a blocchi annuali: ogni anno usa solo le idee chiuse prima del 1° gennaio. Il 2026 arriva al 4 dicembre. Le incertezze ricampionano i <b>gruppi di esposizione</b> (stessa valuta comprata o venduta nello stesso blocco di tempo), non le singole idee.</p>
+   <p>Idee ricostruite sera per sera dal 2017 con le sole informazioni di quella sera (archivio troncato, griglia con i soli esiti già chiusi) e valutate con le regole del registro. Verifica fuori campione a blocchi annuali: ogni anno usa solo le idee chiuse prima del 1° gennaio. Periodo ${esc(C.period_note)}. Le incertezze ricampionano i <b>gruppi di esposizione</b> (stessa valuta comprata o venduta nello stesso blocco di tempo), non le singole idee.</p>
    ${Object.entries(C.horizons).map(([h, R]) => `<h3>${h} sedute · ${R.n} idee, ${R.groups} gruppi di esposizione</h3>
+    ${R.summary?`<p>Fuori campione · ${(R.summary.hit*100).toFixed(1)}% positive · media ${sg(R.summary.r,3)}R · intervallo al 95% da ${sg(R.summary.r_ci[0],3)} a ${sg(R.summary.r_ci[1],3)}R.</p>`:''}
     <div class="scroll"><table><thead><tr><th>Anno</th><th class="n">Idee</th><th class="n">Prob. modello</th><th class="n">Frequenza storica</th><th class="n">Positive realizzate</th><th class="n">R modello</th><th class="n">R medio storico</th><th class="n">R realizzato</th></tr></thead><tbody>
     ${R.by_year.map(y => `<tr><td>${esc(y.year)}</td><td class="n">${y.n} <span class="mut">(${y.groups})</span></td><td class="n">${pct(y.p_model)}</td><td class="n">${pct(y.p_base)}</td><td class="n">${pct(y.hit)} ${ci(y.hit_ci, pct)}</td><td class="n">${rr(y.r_model)}</td><td class="n">${rr(y.r_base)}</td><td class="n">${rr(y.r_real)} ${ci(y.r_ci, rr)}</td></tr>`).join('')}</tbody></table></div>
     <p class="small">Il ranking serve? Idee divise in terzi per R atteso dal modello: ${R.terciles.map(t => `${t.tercile} ${rr(t.real)}R`).join(' · ')}; differenza alto − basso ${rr(R.top_minus_bottom.diff)}R ${ci(R.top_minus_bottom.ci, rr)}. Scegliere ogni sera l'idea con R atteso più alto rispetto alle altre della stessa sera: ${rr(R.same_evening.diff)}R ${ci(R.same_evening.ci, rr)} su ${R.same_evening.evenings} sere. Per stelle: ${R.by_stars.map(s => `${s.stars}★ ${rr(s.r)}R (${s.n})`).join(' · ')}.</p>
@@ -327,7 +332,7 @@ async function viewBacktest(L) {
 /* ---------- import ---------- */
 function viewImport() {
   const t = state.imp || 'amt_levels', s = SPECS[t];
-  return `<section class="band"><div class="head"><div><h1>Import CSV</h1><p>Per i dati che il job non può scaricare (curve OIS, effettivi macro, retail senza credenziali, livelli AMT, materie prime). Il file viene controllato qui; poi lo carichi nella cartella <code>data/imports/</code> del repository e il job lo acquisisce subito. <b>NZD:</b> la RBNZ blocca i download automatici, quindi scarica dal browser il file <a href="https://www.rbnz.govt.nz/statistics/series/exchange-and-interest-rates/wholesale-interest-rates" target="_blank" rel="noopener">B2 Daily close (hb2-daily-close.xlsx)</a> e caricalo così com’è in <code>data/imports</code>: il run ne ricava i titoli di Stato a 1 e 2 anni.</p></div></div>
+  return `<section class="band"><div class="head"><div><h1>Import CSV</h1><p>Puoi integrare le fonti automatiche con curve OIS, effettivi macro, retail, livelli AMT e materie prime. Il file viene controllato qui; poi lo carichi nella cartella <code>data/imports/</code> del repository e il job lo acquisisce subito. <b>NZD:</b> la RBNZ blocca i download automatici, quindi scarica dal browser il file <a href="https://www.rbnz.govt.nz/statistics/series/exchange-and-interest-rates/wholesale-interest-rates" target="_blank" rel="noopener">B2 Daily close (hb2-daily-close.xlsx)</a> e caricalo così com’è in <code>data/imports</code>: il run ne ricava i titoli di Stato a 1 e 2 anni.</p></div></div>
   <div class="filters"><label>Tipo di dato<select id="imp-type">${Object.entries(SPECS).map(([k, v]) => `<option value="${k}"${k === t ? ' selected' : ''}>${esc(v.title)}</option>`).join('')}</select></label><a class="btn" id="tpl" href="templates/${t}.csv" download="${t}.csv">Scarica il modello</a></div>
   <p class="small mut">Colonne: <code>${s.cols.join(', ')}</code> · unità: ${esc(s.unit)} · orari in UTC (ISO, es. 2026-11-27T21:00:00Z).</p>
   ${t === 'amt_levels' ? `<div class="blk"><h2>Inserimento manuale livelli AMT</h2><div class="filters"><label>Coppia<input id="a-pair" placeholder="EURUSD" maxlength="7" style="width:8em"></label><label>Sessione<input id="a-ses" placeholder="settimanale 23-27/11"></label><label>VAH<input id="a-vah" inputmode="decimal" style="width:7em"></label><label>POC<input id="a-poc" inputmode="decimal" style="width:7em"></label><label>VAL<input id="a-val" inputmode="decimal" style="width:7em"></label><label>Fonte<input id="a-src" placeholder="MT5 volume profile"></label><button class="btn" id="a-add">Aggiungi riga</button></div></div>` : ''}
@@ -355,6 +360,13 @@ function after(h, L) {
   if (h === 'classifica') renderChanges();
   const save = () => { try { localStorage.setItem('fxb-filters', JSON.stringify({ ccy: state.ccy, h: state.h, dir: state.dir, div: state.div, ctx: state.ctx, sMode: state.sMode, sWin: state.sWin })); } catch {} };
   const on = (id, ev, f) => $(id)?.addEventListener(ev, f);
+  on('#wl-h','change',e=>{state.watchH=e.target.value; state.sample='all'; route(true);});
+  on('#wl-sample','change',e=>{state.sample=e.target.value; route(true);});
+  on('#wl-ccy','change',e=>{state.watchCCY=e.target.value; route(true);});
+  for (const el of document.querySelectorAll('button[data-group]')) el.onclick=()=>{
+    state.watchGroup=el.dataset.group===state.watchGroup?'':el.dataset.group;
+    route(true);
+  };
   on('#f-ccy', 'change', e => { state.ccy = e.target.value; save(); route(); });
   on('#f-h', 'change', e => { state.h = e.target.value; save(); route(); });
   on('#f-dir', 'change', e => { state.dir = e.target.value; save(); route(); });
@@ -480,7 +492,7 @@ function drawStrength(L, save) {
 const CONV = { alta: 'convinzione alta', media: 'convinzione media', bassa: 'convinzione bassa' };
 const starsHtml = q => `<span class="stars" aria-label="${q.stars ?? 0} stelle su 5">${'★'.repeat(q.stars ?? 0)}<span class="off">${'★'.repeat(4 - (q.stars ?? 0))}</span><span class="you" title="La quinta stella è tua">☆</span></span>`;
 function quadro(L, h) {
-  const noData = r => r.h[h].status === 'dati_insufficienti' && !r.strategy?.[h]?.candidates?.length;
+  const noData = r => r.h[h].status === 'dati_insufficienti';
   const rows = L.rows.filter(r => r.quality?.[h]?.dir), none = L.rows.filter(r => !r.quality?.[h]?.dir && !noData(r)), na = L.rows.filter(r => !r.quality?.[h]?.dir && noData(r));
   rows.sort((a, b) => b.quality[h].points - a.quality[h].points || Math.abs(b.h[h].z) - Math.abs(a.h[h].z));
   const card = r => {

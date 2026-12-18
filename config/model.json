@@ -1,18 +1,21 @@
 {
   "_nota": "Parametri del modello. Finestre e soglie sono IPOTESI da verificare nel backtest: cambiarle qui crea una nuova versione del modello (aggiorna 'version').",
-  "version": "rates-v2.0-fase3",
+  "version": "rates-v3.0-fase4",
   "currencies": ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD"],
   "pairOrder": ["EUR", "GBP", "AUD", "NZD", "USD", "CAD", "CHF", "JPY"],
   "horizons": [5, 20],
+  "contextOnlyHorizons": [20],
+  "research": { "priorStrength": 20, "minTrain": 60 },
+  "amt": { "enabled": true, "bins": 40, "share": 0.70, "minBars": 80, "maxAgeDays": 5, "workers": 3 },
   "volWindow": 252,
   "minVolObs": 120,
   "thresholds": { "bullish": 0.5, "bearish": -0.5 },
   "rateMethods": {
-    "_nota": "ois = tasso overnight atteso su 3 mesi con inizio fra 6 mesi (import CSV). proxy2y = rendimento governativo a 2 anni. Le due serie restano separate.",
+    "_nota": "ois = tasso a breve, di norma a un anno, oppure curva importata. proxy2y = rendimento governativo a 2 anni. Le due serie restano separate.",
     "preferred": "ois",
     "allowProxy": true,
     "maxStaleDays": 4,
-    "monthly": { "_nota": "SNB: i rendimenti giornalieri della Confederazione escono una volta al mese, a inizio mese successivo", "CHF": { "time": "12:00", "tz": "Europe/Zurich", "dayOffset": 1, "maxStaleDays": 40 } }
+    "monthly": { "_nota": "SNB: i rendimenti giornalieri della Confederazione escono una volta al mese, a inizio mese successivo", "CHF": { "time": "12:00", "tz": "Europe/Zurich", "dayOffset": 1, "maxStaleDays": 4 } }
   },
   "signalTime": { "_nota": "ora di generazione del segnale, Europe/Rome", "hour": 22, "minute": 0 },
   "cot": { "percentileWeeks": 156, "crowdedHigh": 90, "crowdedLow": 10 },

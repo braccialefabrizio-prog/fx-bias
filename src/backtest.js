@@ -27,8 +27,8 @@ export function runBacktest(S, cfg) {
           // Netto Number realizzato (Unit-of-Risk): escursione contraria lungo il percorso e risk budget ex-ante = range medio su h sedute
           if (dir && cfg.uor) {
             // costi (spread + swap) solo sul segnale: per avere edge deve battere la direzione opposta anche dopo averli pagati
-            const rb = riskUnit(price, i, h, cfg.uor.riskLookback), cost = tradeCostPct(b, q, price[i + 1], dir, h, rA[i], rB[i], cfg), nn = nettoNumber(price, i + 1, i + 1 + h, rb, dir, cost), opp = nettoNumber(price, i + 1, i + 1 + h, rb, -dir);
-            if (nn != null && opp != null) { const rk = regimeKey(priceState(price, i, cfg), volState(price, i, cfg)) || 'n.d.'; sig(method, b + q, h, rk, i, { nn, opp, hit: ret * dir > 0 }); }
+            const rb = riskUnit(price, i, h, cfg.uor.riskLookback), cost = tradeCostPct(b, q, price[i + 1], dir, h, A.proxy2y[b].v[i], A.proxy2y[q].v[i], cfg), nn = nettoNumber(price, i + 1, i + 1 + h, rb, dir, cost), opp = nettoNumber(price, i + 1, i + 1 + h, rb, -dir);
+            if (nn != null && opp != null) { const rk = regimeKey(priceState(price, i, cfg), volState(price, i, cfg)) || 'n.d.'; sig(method, b + q, h, rk, i, { dir, nn, opp, netHit: ret * dir > cost, hit: ret * dir > 0 }); }
           }
           // + COT: si tiene il segnale solo se i flussi della settimana sono coerenti
           const cb = cotAsOf(S.cot, b, instants[i], cfg), cq = cotAsOf(S.cot, q, instants[i], cfg);
@@ -67,7 +67,7 @@ export function runBacktest(S, cfg) {
         const rb = riskUnit(price, i, h, cfg.uor.riskLookback); if (!rb) return false;
         const cost = tradeCostPct(b, q, price[i + 1], dir, h, rA[i], rB[i], cfg);
         const nn = nettoNumber(price, i + 1, i + 1 + h, rb, dir, cost), opp = nettoNumber(price, i + 1, i + 1 + h, rb, -dir); if (nn == null || opp == null) return false;
-        sig(strat, b + q, h, rk(i), i, { nn, opp, hit: Math.log(price[i + 1 + h] / price[i + 1]) * dir > 0 });
+        sig(strat, b + q, h, rk(i), i, { dir, nn, opp, netHit: nn > 0, hit: Math.log(price[i + 1 + h] / price[i + 1]) * dir > 0 });
         return true;
       };
       for (const h of cfg.horizons) {
@@ -91,7 +91,7 @@ export function runBacktest(S, cfg) {
   // L'edge è la differenza tra il Netto medio del segnale e quello della direzione opposta sugli stessi periodi: zero = nessuna abilità.
   const grid = gridFromSignals(signals, cfg, dates.at(-1));
   return { generated_at: new Date().toISOString(), model_version: cfg.version, grid, period: { from: dates[startIdx] || null, to: dates.at(-1) || null },
-    notes: ['Esiti non sovrapposti: un segnale ogni h sedute per coppia.', 'Entrata al fixing BCE della seduta successiva al segnale; uscita h sedute dopo.', 'Soglie e finestra fisse da config/model.json: nessuna calibrazione sugli esiti valutati.', 'I driver usano solo dati e revisioni disponibili entro il segnale. Per lo storico iniziale FRED si usano i ritardi delle serie. Per l’oro BCRP la prima pubblicazione storica è stimata dopo tre giorni feriali. Le osservazioni nuove conservano il primo avvistamento.', 'Per lo storico iniziale senza archivio delle revisioni si assume che il primo valore coincida con la versione scaricata.', cfg.costs ? 'La griglia sottrae al segnale spread e swap stimati, poi lo confronta con la direzione opposta a costi zero. Hit rate e movimento medio misurano il cambio prima dei costi.' : 'Spread e swap esclusi dai calcoli.', 'Griglia Unit-of-Risk: Netto Number realizzato per segnale direzionale = rendimento / ((escursione contraria + range medio su h sedute) / 2), raggruppato per coppia, orizzonte e regime al momento del segnale (trend/range/misto × volatilità). Valori limitati a [-3, 5] nella media. Edge = Netto medio del segnale meno Netto medio della direzione opposta sugli stessi periodi (zero = nessuna abilità). Score 1-100 = scala del libro applicata all’edge (0-25 edge negativo, 26-50 edge fino a 0,5, 51-75 fino a 1,5, oltre 75 sopra 1,5), solo con almeno ' + (cfg.uor?.gridMinSignals ?? 12) + ' segnali.'],
+    notes: ['RBA F2 dal 29/12/2023 stimata al venerdì su dati fino a mercoledì. Dopo il primo scarico si rispetta anche la prima lettura. Tassi oltre la soglia di età esclusi.', 'Esiti non sovrapposti: un segnale ogni h sedute per coppia.', 'Entrata al fixing BCE della seduta successiva al segnale; uscita h sedute dopo.', 'Soglie e finestra fisse da config/model.json: nessuna calibrazione sugli esiti valutati.', 'I driver usano solo dati e revisioni disponibili entro il segnale. Per lo storico iniziale FRED si usano i ritardi delle serie. Per l’oro BCRP la prima pubblicazione storica è stimata dopo tre giorni feriali. Le osservazioni nuove conservano il primo avvistamento.', 'Per lo storico iniziale senza archivio delle revisioni si assume che il primo valore coincida con la versione scaricata.', cfg.costs ? 'La griglia sottrae al segnale spread e swap stimati, poi lo confronta con la direzione opposta a costi zero. Hit rate e movimento medio misurano il cambio prima dei costi.' : 'Spread e swap esclusi dai calcoli.', 'Griglia Unit-of-Risk: Netto Number realizzato per segnale direzionale = rendimento / ((escursione contraria + range medio su h sedute) / 2), raggruppato per coppia, orizzonte e regime al momento del segnale (trend/range/misto × volatilità). Valori limitati a [-3, 5] nella media. Edge = Netto medio del segnale meno Netto medio della direzione opposta sugli stessi periodi (zero = nessuna abilità). Score 1-100 = scala del libro applicata all’edge (0-25 edge negativo, 26-50 edge fino a 0,5, 51-75 fino a 1,5, oltre 75 sopra 1,5), solo con almeno ' + (cfg.uor?.gridMinSignals ?? 12) + ' segnali.'],
     aggregate: agg, detail: res, signals };
 }
 

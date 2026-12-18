@@ -35,12 +35,13 @@ if (cmd === 'counts') {
   const ngr = s => new Set(s.map(grp)).size;
   const rank = a => { const o = a.map((v, i) => [v, i]).sort((x, y) => x[0] - y[0]), r = Array(a.length); o.forEach(([, i], k) => { r[i] = k; }); return r; };
   const spearman = s => { if (s.length < 10) return null; const a = rank(s.map(p => p.r)), b = rank(s.map(p => p.x.r)), ma = mean(a), mb = mean(b); let c = 0, va = 0, vb = 0; for (let i = 0; i < a.length; i++) { c += (a[i] - ma) * (b[i] - mb); va += (a[i] - ma) ** 2; vb += (b[i] - mb) ** 2; } return c / Math.sqrt(va * vb); };
-  const H = [...new Set(ev.map(p => p.x.h))].sort((a, b) => a - b), res = { generated_at: new Date().toISOString(), period_note: 'il 2026 arriva al 4 dicembre', blocks, horizons: {} };
+  const H = [...new Set(ev.map(p => p.x.h))].sort((a, b) => a - b), res = { generated_at: new Date().toISOString(), model_version: J.model, trained_through: J.last, period_note: 'dal ' + J.first + ' al ' + J.last, blocks, horizons: {} };
   for (const h of H) {
     const E = ev.filter(p => p.x.h === h), R = { n: E.length, groups: ngr(E) };
+    R.summary = { hit:mean(E.map(hitOf)), r:mean(E.map(p=>p.x.r)), r_ci:clusterBoot(E,grp,z=>mean(z.map(p=>p.x.r))) };
     // 1. anno per anno
     R.by_year = [...new Set(E.map(p => p.year))].sort().map(y => { const s = E.filter(p => p.year === y), k = s.filter(p => p.x.r > 0).length;
-      return { year: y + (y === '2026' ? ' (al 4/12)' : ''), n: s.length, groups: ngr(s), p_model: mean(s.map(p => p.p)), p_base: mean(s.map(p => p.bp)), hit: k / s.length, hit_ci: clusterBoot(s, grp, z => mean(z.map(hitOf))),
+      return { year: y, n: s.length, groups: ngr(s), p_model: mean(s.map(p => p.p)), p_base: mean(s.map(p => p.bp)), hit: k / s.length, hit_ci: clusterBoot(s, grp, z => mean(z.map(hitOf))),
         r_model: mean(s.map(p => p.r)), r_base: mean(s.map(p => p.br)), r_real: mean(s.map(p => p.x.r)), r_ci: clusterBoot(s, grp, z => mean(z.map(p => p.x.r))), brier_model: brier(s, 'p'), brier_base: brier(s, 'bp'), mse_model: mse(s, 'r'), mse_base: mse(s, 'br') }; });
     R.brier = { model: brier(E, 'p'), base: brier(E, 'bp'), diff_ci: clusterBoot(E, grp, z => brier(z, 'p') - brier(z, 'bp')) };
     R.mse = { model: mse(E, 'r'), base: mse(E, 'br'), diff_ci: clusterBoot(E, grp, z => mse(z, 'r') - mse(z, 'br')) };
@@ -71,7 +72,7 @@ if (cmd === 'counts') {
     groups[k] = { n: s.length, groups: new Set(s.map(x => x._g)).size, pos, r: s.reduce((a, x) => a + x.r, 0), p_ci: clusterBoot(s, x => x._g, z => mean(z.map(x => x.r > 0 ? 1 : 0))), r_ci: clusterBoot(s, x => x._g, z => mean(z.map(x => x.r))) };
   }
   const beats = h => ({ p: (res.horizons[h]?.brier.diff_ci?.[1] ?? 1) < 0, r: (res.horizons[h]?.mse.diff_ci?.[1] ?? 1) < 0 });
-  res.live = { version: `calib-${new Date().toISOString().slice(0, 10)}`, trained_on: closed.length, period: [closed[0]?.signal_day, closed.at(-1)?.signal_day], strategies, features: featureNames(strategies), wP, wR,
+  res.live = { version: `${J.model}-calib-${new Date().toISOString().slice(0, 10)}`, trained_on: closed.length, period: [closed[0]?.signal_day, closed.at(-1)?.signal_day], strategies, features: featureNames(strategies), wP, wR,
     use_model: Object.fromEntries(H.map(h => [h, beats(h)])), minN: MIN_SHOW, groups };
   fs.writeFileSync(args.out, JSON.stringify(res, null, 1));
   console.log(JSON.stringify({ ...res, live: { ...res.live, wP: undefined, wR: undefined } }, null, 1));

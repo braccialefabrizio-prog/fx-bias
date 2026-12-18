@@ -35,7 +35,10 @@ export function selectStrategies(cards, G, cfg) {
       for (const k of cands) { const gl = G.get(`${k.strategy}|*|${h}|${c.uor?.regime}`) || G.get(`${k.strategy}|*|${h}|*`), rc = G.get(`${k.strategy}|*|${h}|recenti`); k.global_edge = gl?.edge ?? null; k.recent_edge = rc?.edge ?? null; k.robust = gl?.edge != null && gl.edge > 0 && rc?.edge != null && rc.edge > 0 && (k.n ?? 0) >= (cfg.uor?.minSignalsOperativo ?? 30); }
       const ranked = cands.filter(k => k.score != null && k.robust).sort((a, b) => b.score - a.score);
       const best = ranked[0] || null;
-      c.strategy[h] = { best, operativo: !!best && best.score >= minOp, candidates: cands, regime: c.uor?.regime || null };
+      const ratesReady = !!c.method && c.horizons[h].status !== 'dati_insufficienti';
+      const eligible = ratesReady && !!best && best.score >= minOp;
+      const contextOnly = !!cfg.contextOnlyHorizons?.includes(h);
+      c.strategy[h] = { best, eligible, contextOnly, operativo: eligible && !contextOnly, candidates: cands, regime: c.uor?.regime || null };
     }
   }
 }
@@ -57,7 +60,8 @@ export function availability(c, S, bankRecords, asOf, now) {
 
 /** Completa le card della sera: banche, pricing, score, strategia, scenari, livelli, disponibilità e stelle. */
 export function decideCards(R, S, cfg, { now, bankRecords = [], bankMaxAge, mppMaxAge = 35, G }) {
-  const BV = bankRecords.filter(r => r.date <= R.asOf);
+  const cutoff = R.signalInstant && R.signalInstant < now ? R.signalInstant : now;
+  const BV = bankRecords.filter(r => r.date <= R.asOf && (!r.retrieved_at || Date.parse(r.retrieved_at) <= Date.parse(cutoff)));
   const BL = buildBankLayer(BV, R.asOf, R.cards, bankMaxAge);
   const MP = ratesPremium(BV, R.asOf, mppMaxAge);
   for (const c of R.cards) mppNotes(c, MP, cfg.horizons);

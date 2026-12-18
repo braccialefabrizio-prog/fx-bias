@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { loadState } from '../src/state.js';
 import { runBacktest, GridAt } from '../src/backtest.js';
-import { buildCalendar } from '../src/engine.js';
+import { buildCalendar, prepareReplay } from '../src/engine.js';
 import { decideEvening, slimCard, replayLedger } from '../src/history.js';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -17,11 +17,12 @@ const { S, bankRecords } = loadState(src);
 
 if (cmd === 'decide') {
   const BT = runBacktest(S, cfg), G = new GridAt(BT.signals, cfg);
+  const replay = prepareReplay(S, cfg);
   const days = buildCalendar(S, cfg).filter(d => d >= args.from && d <= args.to);
   const out = fs.createWriteStream(args.out); let k = 0, t0 = Date.now();
   for (const d of days) {
     G.advance(d);
-    const ev = decideEvening(S, cfg, d, G, { bankRecords, bankMaxAge: src.bank_views?.maxAgeDays, mppMaxAge: src.bank_views?.mppMaxAgeDays ?? 35 });
+    const ev = decideEvening(S, cfg, d, G, { replay, bankRecords, bankMaxAge: src.bank_views?.maxAgeDays, mppMaxAge: src.bank_views?.mppMaxAgeDays ?? 35 });
     if (ev) out.write(JSON.stringify({ day: d, now: ev.now, cards: ev.R.cards.map(c => slimCard(c, cfg)) }) + '\n');
     if (++k % 50 === 0) console.error(`${d} ${k}/${days.length} ${((Date.now() - t0) / k / 1000).toFixed(2)} s/sera`);
   }

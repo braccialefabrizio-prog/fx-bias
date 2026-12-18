@@ -1,8 +1,10 @@
 // Utilità comuni: tempo (UTC dentro, Europe/Rome fuori), CSV, statistica.
 
 /** Offset in ms di un fuso orario in un dato istante UTC. */
+const zoneFormats = new Map();
 export function tzOffsetMs(utcMs, tz) {
-  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const f = zoneFormats.get(tz) || new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  zoneFormats.set(tz, f);
   const p = Object.fromEntries(f.formatToParts(new Date(utcMs)).map(x => [x.type, x.value]));
   const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
   return asUtc - Math.floor(utcMs / 1000) * 1000;

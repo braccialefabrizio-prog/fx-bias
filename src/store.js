@@ -27,6 +27,13 @@ export function listSeries() { try { return fs.readdirSync(SER()).filter(f => f.
  */
 export function mergeSeries(id, meta, obs, fetchedAt = new Date().toISOString()) {
   const cur = loadSeries(id) || { meta: {}, obs: [] };
+  // La fonte del primo valore non cambia quando una serie di riserva torna
+  // alla pubblicazione giornaliera. Conserva anche le date delle revisioni.
+  const rates = /^(y2|ois)\./.test(id);
+  const origin = cur.meta.snbCube || (id==='y2.AUD' && cur.meta.source?.startsWith('RBA') ? 'RBA' : null);
+  if (rates && origin && ((meta.snbCube && origin !== meta.snbCube) || (meta.source && cur.meta.source !== meta.source))) {
+    for (const o of cur.obs) if (!o.x?.feed) o.x = {...o.x,feed:origin};
+  }
   const byD = new Map(cur.obs.map(o => [o.d, o]));
   let added = 0, revised = 0;
   for (const o of obs) {
@@ -36,7 +43,7 @@ export function mergeSeries(id, meta, obs, fetchedAt = new Date().toISOString())
     else {
       const last = ex.rev?.length ? ex.rev[ex.rev.length - 1].v : ex.v;
       if (Math.abs(last - o.v) > 1e-9) { (ex.rev ||= []).push({ v: o.v, at: fetchedAt }); revised++; }
-      if (o.x) ex.x = o.x;
+      if (o.x && !rates) ex.x = o.x;
     }
   }
   const out = { meta: { ...cur.meta, ...meta, id, updated: fetchedAt }, obs: [...byD.values()].sort((a, b) => a.d.localeCompare(b.d)) };

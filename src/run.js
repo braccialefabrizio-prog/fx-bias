@@ -1,3 +1,8 @@
+import { collectAMT } from './amt.js';
+import { enrichWatch } from './watch.js';
+import { compareModels } from './bayes.js';
+import { snapshot, observe, experimentReport } from './observations.js';
+import { rateTimeline } from './rate-calendar.js';
 // Percorso completo: import CSV -> download fonti -> archivio -> motore -> backtest -> file della dashboard.
 import { estimate, bankAgreement, reerAsOf } from './estimate.js';
 import { decideCards } from './decide.js';
@@ -6,7 +11,7 @@ import { intradayReaction } from './dukascopy.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, DATA, readJson, writeJson, mergeSeries, mergeRecords, loadSeries, listSeries, loadRecords } from './store.js';
-import { fetchAll, http } from './sources.js';
+import { fetchAll, http, reserveYields } from './sources.js';
 import { fetchBankViews, loadBankViews, loadBankViewsMeta, buildBankLayer, HORIZONS } from './bankviews.js';
 import { ingestImports, ingestRbnzFiles } from './imports.js';
 import { computeAll, driverTimeline } from './engine.js';
@@ -79,7 +84,16 @@ export async function main() {
     const got = await fetchAll(cfg, src, { start, yieldStarts, frontStarts, goldStart, copperStart, tffStart, log });
     health.merge = [];
     const received = new Date().toISOString();
-    for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, s.id.startsWith('ctx.') ? received : now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }
+    for (const s of got.series) { const r = mergeSeries(s.id, s.meta, s.obs, /^(ctx|y2|ois)\./.test(s.id) ? received : now); health.merge.push({ id: s.id, ...r }); log('serie', s.id, '+' + r.added, r.revised ? `rev ${r.revised}` : '', 'ultima', r.last); }
+    if (src.reserve2y?.url) {
+      const current = Object.fromEntries(['AUD','NZD','CHF'].map(c=>[c, loadSeries('y2.'+c)]));
+      const extra = await reserveYields(src.reserve2y, current, received, http);
+      for (const [c,obs] of Object.entries(extra.rows)) {
+        const id='y2.'+c, r = mergeSeries(id, {unit:'% annuo',proxy:true,desc:'Rendimento governativo 2 anni '+c}, obs, extra.at);
+        health.merge.push({id,...r});
+      }
+      got.health.push(extra.health);
+    }
     if (got.cot.length) mergeRecords('cot', got.cot, r => `${r.ccy}|${r.report_date}`);
     if (got.cotTff?.length) mergeRecords('cot_tff', got.cotTff, r => `${r.ccy}|${r.report_date}`);
     if (got.events.length) {
@@ -93,7 +107,8 @@ export async function main() {
     health.sources.push(await fetchMacroCb(src.macro_cb, http, log));
     // effettivi letti la sera: entrano nell'archivio macro con la stessa chiave dell'import CSV
     const MC = loadMacroCb();
-    if (MC.macro?.length) mergeRecords('macro', MC.macro.map(r => ({ ccy: r.ccy, indicator: r.indicator, period: r.period, time_utc: r.time_utc, consensus: /^Forex Factory, archiviato/.test(r.consensus_source || '') ? r.consensus : null, actual: r.actual, previous: r.previous, previous_revised: r.previous_revised, unit: r.unit, consensus_source: r.consensus_source, source: r.source, imported_at: now })), r => `${r.ccy}|${r.indicator}|${r.period}`);
+    const seenMacro = new Map(loadRecords('macro').map(r=>[[r.ccy,r.indicator,r.period,r.actual,r.previous_revised].join('|'),r.imported_at]));
+    if (MC.macro?.length) mergeRecords('macro', MC.macro.map(r => ({ ccy: r.ccy, indicator: r.indicator, period: r.period, time_utc: r.time_utc, consensus: /^Forex Factory, archiviato/.test(r.consensus_source || '') ? r.consensus : null, actual: r.actual, previous: r.previous, previous_revised: r.previous_revised, unit: r.unit, consensus_source: r.consensus_source, source: r.source, imported_at: seenMacro.get([r.ccy,r.indicator,r.period,r.actual,r.previous_revised].join("|")) || now })), r => `${r.ccy}|${r.indicator}|${r.period}`);
     health.sources.push(await fetchMacroIntraday(cfg, src, { now, log }));
   } else health.sources = readJson(path.join(OUT, 'health.json'), {}).sources || [{ source: 'download', status: 'non eseguito', message: 'run offline' }];
 
@@ -114,8 +129,6 @@ export async function main() {
   const prevSignals = lastSignals(sigDir);
   const R = computeAll(S, cfg, { now, prevSignals });
   const sameDay = prevSignals?.[0]?.signal_date === R.asOf && prevSignals?.[0]?.model_version === cfg.version;
-  // il giro intraday (dopo il fixing BCE) aggiorna la dashboard ma non registra i segnali: lo fa solo il giro serale, con i tassi del giorno
-  if (!process.env.FXB_INTRADAY && !sameDay && R.signals.some(x => x.method)) fs.appendFileSync(path.join(sigDir, R.asOf.slice(0, 7) + '.jsonl'), R.signals.map(s => JSON.stringify(s)).join('\n') + '\n');
   log('segnali', R.signals.length, 'al', R.asOf, sameDay ? '(già registrati per questa seduta)' : '');
 
   // view delle banche: consenso per valuta e orizzonte, bias di coppia, idee, conferme da tassi e COT
@@ -125,7 +138,9 @@ export async function main() {
   const { BL, BV } = decideCards(R, S, cfg, { now, bankRecords: loadBankViews(), bankMaxAge: src.bank_views?.maxAgeDays, mppMaxAge: src.bank_views?.mppMaxAgeDays ?? 35, G });
   health.bank_views = { count: BV.length, banks: BL.banks, export: loadBankViewsMeta() };
   // contesto (non entra nelle stelle): cambio reale BIS, accordo tra le banche; stima calibrata per le coppie operative
-  const CAL = readJson(path.join(ROOT, 'config', 'calibration.json'), null), AGR = bankAgreement(BV, R.asOf, src.bank_views?.maxAgeDays);
+  const calibration = readJson(path.join(ROOT, 'config', 'calibration.json'), null);
+  const CAL = !args.has('--demo') && calibration?.model_version === cfg.version && calibration?.trained_through <= R.asOf ? calibration : null;
+  const AGR = bankAgreement(BV, R.asOf, src.bank_views?.maxAgeDays);
   for (const c of R.cards) {
     c.reer = { [c.base]: reerAsOf(S.series['reer.' + c.base], R.signalInstant), [c.quote]: reerAsOf(S.series['reer.' + c.quote], R.signalInstant) };
     c.bank_agreement = { [c.base]: AGR[c.base] || null, [c.quote]: AGR[c.quote] || null };
@@ -134,19 +149,46 @@ export async function main() {
   const intraday = !!process.env.FXB_INTRADAY;
   const journalDir = path.join(DATA(), 'briefings');
   const todayRome = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome' }).format(new Date(now));
-  const scheduledClose = env.GITHUB_EVENT_NAME === 'schedule' && !intraday;
   const hasFixing = S.series['fx.USD']?.obs.some(o => o.d === R.asOf && o.v > 0 && (!o.avail || o.avail <= now));
-  const finalize = hasFixing && !intraday && now >= R.signalInstant && (scheduledClose || now >= signalInstant(todayRome, cfg));
+  const delay = Date.parse(now)-Date.parse(R.signalInstant);
+  const closeWindow = R.asOf===todayRome || (env.GITHUB_EVENT_NAME==='schedule' && delay>=0 && delay<6*3600e3);
+  const finalize = hasFixing && !intraday && closeWindow && delay>=0;
+  if (finalize && !sameDay && R.signals.some(x => x.method)) fs.appendFileSync(path.join(sigDir, R.asOf.slice(0, 7) + '.jsonl'), R.signals.map(s => JSON.stringify(s)).join('\n') + '\n');
+  const cutoff = now < R.signalInstant ? now : R.signalInstant;
+  const file = path.join(DATA(), 'amt-auto.json');
+  let auctions = readJson(file, {});
+  if (cfg.amt.enabled && hasFixing && (closeWindow || (!Object.values(auctions).some(a=>a.day===R.asOf) && delay < 4*864e5)) && !args.has('--offline')) {
+    const feed = await collectAMT(R.cards,R.asOf,cutoff,cfg.amt);
+    health.sources.push(feed.health);
+    auctions = { ...auctions, ...feed.results };
+    if (feed.health.rows) writeJson(file,auctions);
+  }
+  const coverage = enrichWatch(R,S,cfg,BT.signals,auctions,cutoff);
+  const expPath = path.join(DATA(), 'research-ledger.json');
+  let study = readJson(expPath, { trades:[] });
+  if (finalize && (!study.through || study.through < R.asOf)) {
+    const dir = path.join(DATA(),'observations');
+    const daily = path.join(dir,R.asOf+'.json');
+    if (!fs.existsSync(daily)) saveEdition(dir,snapshot(R.cards,R.asOf,now,cfg));
+    const edition = readJson(daily,null);
+    if (!edition || edition.day!==R.asOf || edition.version!==cfg.version) throw new Error('Diario di ricerca incompatibile');
+    study = observe(study,edition,R.cards,cfg);
+    writeJson(expPath,study);
+  }
+  const modelTest = compareModels(BT.signals,cfg);
+  writeJson(path.join(OUT,'research.json'),{ generated_at:now, as_of:R.asOf, through:study.through||null,
+    model:cfg.version, experiments:experimentReport(study,cfg), bayes:modelTest, coverage });
   const options = { day: R.asOf, now, model: cfg.version, horizons: cfg.horizons, finalize, macro: R.macro };
   let briefing = makeBriefings(R.cards, recentJournal(journalDir), options);
   if (briefing.edition && !saveEdition(journalDir, briefing.edition)) briefing = makeBriefings(R.cards, recentJournal(journalDir), options);
   // registro delle idee: si aggiorna solo con il fixing ufficiale della sera (idempotente sullo stesso giorno)
   const ideasPath = path.join(DATA(), 'ideas.json');
   let ledger = readJson(ideasPath, { ideas: [] });
-  if (finalize) {
+  if (finalize && (!ledger.through || ledger.through < R.asOf)) {
     ledger = updateIdeas(ledger, R.cards, cfg, { day: R.asOf, now, model: cfg.version });
     // la stima si scrive una sola volta, alla nascita dell'idea, prima di conoscerne l'esito (verifica dal vivo)
     for (const x of ledger.ideas) if (!x.estimate && x.signal_day === R.asOf) x.estimate = estimate(x, CAL, now);
+    ledger.through = R.asOf;
     writeJson(ideasPath, ledger);
   }
   writeJson(path.join(OUT, 'ideas.json'), { updated_at: ledger.updated_at || null, as_of: R.asOf, official: finalize, rules: ledger.rules || null,
@@ -155,19 +197,29 @@ export async function main() {
   // stato delle serie: obsolete, mancanti, proxy
   for (const c of cfg.currencies) for (const id of ['fx.' + c, 'y2.' + c, 'ois.' + c]) {
     if (id === 'fx.EUR') continue;
-    const s = S.series[id]; const lastD = s?.obs.at(-1)?.d || null;
+    const s = S.series[id];
+    const last = id.startsWith('fx.') ? s?.obs.at(-1) : rateTimeline(s,id,cfg).filter(o=>o.avail<=cutoff && o.d<=R.asOf).at(-1);
+    const lastD = last?.d || null;
+    const stale = !lastD || lastD < addDays(R.asOf,-cfg.rateMethods.maxStaleDays);
     const lag = lastD ? busDays(lastD, R.asOf) : null;
-    health.series.push({ id, desc: s?.meta.desc || id, source: s?.meta.source || null, unit: s?.meta.unit || null, proxy: !!s?.meta.proxy, imported: !!s?.meta.imported, verifica: s?.meta.verifica || null,
-      last_obs: lastD, available_at: s?.obs.at(-1)?.avail || null, updated: s?.meta.updated || null, count: s?.obs.length || 0, status: !s ? (id.startsWith('ois.') && !src.front1y?.[c] ? 'non usata (2 anni)' : 'mancante') : cfg.rateMethods.monthly?.[c] && !id.startsWith('fx.') && s.meta?.snbCube !== 'rendoblid' ? (lag > 25 ? 'obsoleto' : 'mensile') : lag > 3 ? 'obsoleto' : 'aggiornato', lag_sessions: lag });
+    health.series.push({ id, desc: s?.meta.desc || id, source: last?.x?.source || s?.meta.source || null, unit: s?.meta.unit || null, proxy: !!s?.meta.proxy, imported: !!s?.meta.imported, verifica: s?.meta.verifica || null,
+      last_obs: lastD, available_at: last?.avail || null, updated: s?.meta.updated || null, count: s?.obs.length || 0, status: !s ? (id.startsWith('ois.') && !src.front1y?.[c] ? 'non usata (2 anni)' : 'mancante') : stale ? 'obsoleto' : 'aggiornato', lag_sessions: lag });
   }
   // RBNZ: il download diretto è bloccato; se le serie importate a mano sono fresche, la fonte non è un errore
   for (const s of health.sources || []) if (/^RBNZ /.test(s.source) && s.status === 'errore') {
     const id = s.source.includes('breve') ? 'ois.NZD' : 'y2.NZD', ser = S.series[id], lag = ser ? busDays(ser.obs.at(-1).d, R.asOf) : null;
-    if (ser?.meta?.imported && lag != null && lag <= 7) Object.assign(s, { status: 'manuale', message: `download automatico bloccato dalla RBNZ; dati dal file caricato a mano, ultimo ${ser.obs.at(-1).d}. Ricarica hb2-daily-close.xlsx una volta a settimana.` });
+    if (ser?.meta?.imported && lag != null && ser.obs.at(-1).d >= addDays(R.asOf,-cfg.rateMethods.maxStaleDays)) Object.assign(s, { status: 'manuale', message: `download automatico bloccato dalla RBNZ; dati dal file caricato a mano, ultimo ${ser.obs.at(-1).d}. Il file va aggiornato prima che superi quattro giorni.` });
     else if (ser?.meta?.imported) Object.assign(s, { message: `download bloccato e file manuale vecchio (ultimo ${ser.obs.at(-1).d}): ricarica hb2-daily-close.xlsx` });
   }
+  for (const cc of ['AUD','CHF','NZD']) {
+    const item = coverage[cc], download = health.sources.find(x=>x.source.endsWith('2y '+cc));
+    if (download && !item.fresh) {
+      download.status = 'obsoleto';
+      download.message = 'Ultimo dato utilizzabile ' + (item.date || 'assente') + '. ' + (cc==='AUD'?'F2 settimanale, pubblicazione ordinaria il venerdì. ':cc==='CHF'?'Controllare la frequenza della curva SNB. ':'') + (download.message||'');
+    }
+  }
   const lastCot = Object.values(R.cot).filter(Boolean).map(c => c.report_date).sort().at(-1) || null;
-  health.records = { cot_last_report: lastCot, events_next: S.events.filter(e => e.time_utc > now).length, macro_releases: S.macro.length, retail_last: S.retail.map(r => r.time_utc).sort().at(-1) || null, amt_levels: S.amt.length };
+  health.records = { cot_last_report: lastCot, events_next: S.events.filter(e => e.time_utc > now).length, macro_releases: S.macro.length, retail_last: S.retail.map(r => r.time_utc).sort().at(-1) || null, amt_levels: R.cards.filter(c=>c.auction?.profile).length, amt_triggers: R.cards.filter(c=>c.auction?.read?.dir).length };
   const prevH = readJson(path.join(OUT, 'health.json'), {}); health.imports = [...health.imports, ...(prevH.imports || [])].slice(0, 50);
 
   // integrità: nessuna osservazione, COT o report duplicato
@@ -185,7 +237,7 @@ export async function main() {
       active: b.active, state: b.record.state, reason: b.record.reason, action: b.action, due: b.record.window.due, remaining: b.remaining,
       change: b.record.change, opened_at: b.record.opened_at, levels: b.record.levels, fallback: b.record.fallback
     }])),
-    quality: c.quality, strategy: c.strategy, estimate: c.estimate, reer: c.reer, bank_agreement: c.bank_agreement, levels: c.levels, scenarios: c.scenarios.filter(e => e.top).slice(0, 3),
+    watch: c.watch, auction:c.auction, macro_regime:c.macro_regime, matched_rates:c.matched_rates, quality: c.quality, strategy: c.strategy, estimate: c.estimate, reer: c.reer, bank_agreement: c.bank_agreement, levels: c.levels, scenarios: c.scenarios.filter(e => e.top).slice(0, 3),
     score: c.score, mpp: c.mpp?.pair_score ?? null, regime_uor: c.uor?.regime || null, flows: c.uor ? Object.fromEntries(cfg.horizons.map(h => [h, c.uor.flows[h]])) : null, driver_broken: !!c.uor?.driver?.broken,
     next_event: c.events.filter(e => !e.none).sort((a, b) => a.time_utc.localeCompare(b.time_utc))[0] || null,
     banks: (c.banks || []).filter(x => x.idea && x.idea.status !== 'chiusa' && !x.stale).map(x => ({ bank: x.bank, dir: x.idea.pair_dir, status: x.idea.status, date: x.date })),
@@ -204,10 +256,11 @@ export async function main() {
     writeJson(path.join(OUT, 'changes.json'), ch);
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
-  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, surprise: R.surprise || null, terms_of_trade: R.terms_of_trade || null, cb_tone: R.cb_tone || null, signal_instant: R.signalInstant, briefing: briefing.schedule, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: !!process.env.FXB_INTRADAY, rows, cot: R.cot, uor: R.uor });
+  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, surprise: R.surprise || null, terms_of_trade: R.terms_of_trade || null, cb_tone: R.cb_tone || null, signal_instant: R.signalInstant, briefing: briefing.schedule, coverage, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: intraday || delay<0, rows, cot: R.cot, uor: R.uor });
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   if (CAL) writeJson(path.join(OUT, 'calibration.json'), { ...CAL, live: { ...CAL.live, wP: undefined, wR: undefined } });
+  else writeJson(path.join(OUT,'calibration.json'), {unavailable:true});
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, signals: undefined, demo: args.has('--demo') });
   writeJson(path.join(OUT, 'health.json'), health);
   log('dashboard aggiornata in', path.relative(ROOT, OUT) || OUT);
@@ -215,10 +268,11 @@ export async function main() {
   if (failed) log(`ATTENZIONE: ${failed} fonti in errore, dettagli in Fonti e dati`);
   return { R, BT, health };
 }
-function lastSignals(dir) {
+export function lastSignals(dir) {
   const f = fs.readdirSync(dir).filter(x => x.endsWith('.jsonl')).sort().at(-1); if (!f) return null;
-  const lines = fs.readFileSync(path.join(dir, f), 'utf8').trim().split('\n').map(l => JSON.parse(l));
-  const lastGen = lines.at(-1)?.generated_at; return lines.filter(l => l.generated_at === lastGen);
+  const lines = fs.readFileSync(path.join(dir, f), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+  const last = lines.at(-1);
+  return lines.filter(l => l.generated_at === last.generated_at && l.model_version === last.model_version && l.signal_date === last.signal_date);
 }
 function busDays(a, b) { let n = 0, d = a; while (d < b && n < 60) { d = addDays(d, 1); const w = new Date(d + 'T12:00:00Z').getUTCDay(); if (w > 0 && w < 6) n++; } return n; }
 

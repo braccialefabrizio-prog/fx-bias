@@ -30,11 +30,11 @@ function apply(type, rows, now) {
   const by = (k) => rows.reduce((m, r) => ((m[r[k]] ||= []).push(r), m), {});
   const end = d => availableAt(d, { time: '23:00', tz: 'Europe/Rome', dayOffset: 0 });
   if (type === 'yields_2y') {
-    for (const [c, rs] of Object.entries(by('currency'))) mergeSeries(`y2.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Rendimento governativo 2 anni ${c}`, proxy: true, imported: true }, rs.map(r => ({ d: r.date, v: +r.yield_pct, avail: end(r.date) })), now);
+    for (const [c, rs] of Object.entries(by('currency'))) mergeSeries(`y2.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Rendimento governativo 2 anni ${c}`, proxy: true, imported: true }, rs.map(r => ({ d: r.date, v: +r.yield_pct, avail: now, x: { feed: "csv" } })), now);
   } else if (type === 'ois') {
     for (const [c, rs] of Object.entries(by('currency'))) {
       const av = r => r.available_at_utc || end(r.date);
-      mergeSeries(`ois.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Tasso overnight atteso 3m con inizio fra 6m, ${c}`, imported: true }, rs.map(r => ({ d: r.date, v: +r.ois_fwd6m_pct, avail: av(r) })), now);
+      mergeSeries(`ois.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Tasso overnight atteso 3m con inizio fra 6m, ${c}`, imported: true }, rs.map(r => ({ d: r.date, v: +r.ois_fwd6m_pct, avail: av(r), x: {feed:"csv"} })), now);
       mergeSeries(`policy.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Tasso ufficiale ${c}` }, rs.filter(r => r.policy_rate_pct !== '').map(r => ({ d: r.date, v: +r.policy_rate_pct, avail: av(r) })), now);
       mergeSeries(`oisavg.${c}`, { source: 'import CSV: ' + rs.at(-1).source, unit: '% annuo', desc: `Tasso medio atteso prossimi 6 mesi ${c}` }, rs.filter(r => r.ois_avg6m_pct !== '').map(r => ({ d: r.date, v: +r.ois_avg6m_pct, avail: av(r) })), now);
     }
@@ -45,7 +45,7 @@ function apply(type, rows, now) {
   } else if (type === 'retail') {
     mergeRecords('retail', rows.map(r => ({ pair: r.pair, time_utc: r.time_utc, long_pct: +r.long_pct, short_pct: +r.short_pct, source: r.source })), r => `${r.pair}|${r.time_utc}`);
   } else if (type === 'amt_levels') {
-    mergeRecords('amt', rows.map(r => ({ pair: r.pair, session: r.session, vah: +r.vah, val: +r.val, poc: +r.poc, source: r.source, updated_at: r.updated_at_utc })), r => `${r.pair}|${r.session}`);
+    mergeRecords('amt', rows.map(r => ({ pair: r.pair, session: r.session, vah: +r.vah, val: +r.val, poc: +r.poc, source: r.source, updated_at: Date.parse(r.updated_at_utc) > Date.parse(now) ? r.updated_at_utc : now })), r => `${r.pair}|${r.session}`);
   }
   return {};
 }

@@ -2,6 +2,40 @@
 
 Generatore automatico di bias swing sulle 28 coppie G10. Il segnale di base usa solo i **differenziali dei tassi attesi**; macro, COT, retail e regime spiegano o mettono in dubbio la tesi senza pesi numerici. Un job GitHub scarica i dati ogni sera, calcola, valida con un backtest walk-forward e pubblica la dashboard su GitHub Pages.
 
+## Fase 4 · uso quotidiano
+
+[Watchlist e AMT](https://braccialefabrizio-prog.github.io/fx-bias/#watchlist) raggruppa le 28 coppie per stato. Le operative superano i filtri storici e richiedono dati sui tassi utilizzabili. Le idee in watchlist, le dislocazioni e le coppie da evitare riportano il motivo della classificazione. Il regime macro riassume gli indizi disponibili ed è descrittivo. La scheda della coppia mostra anche l’ultima data comune per lo spread biennale. I dati in ritardo restano visibili come contesto.
+
+Le **5 sedute** sono l’orizzonte delle nuove idee ufficiali. Le **20 sedute** restano nel contesto e nella ricerca. Le vecchie idee restano nel registro. L’anteprima pomeridiana non apre posizioni. Con il fixing della giornata e dopo il limite delle 22 di Roma, il processo congela l’edizione serale una sola volta. L’inversione osservata la sera può chiudere una posizione dal fixing successivo. Lo stop è verificato ai fixing, con possibili superamenti della soglia. Tutte le operazioni sono simulate.
+
+### Lettura AMT
+
+Il profilo usa la precedente giornata feriale UTC, almeno 80 barre M15 valide con volume bid Dukascopy positivo e 40 fasce. Il volume è ripartito sul range della barra. Dal POC l’area si amplia fino a includerne almeno il 70%. È una stima relativa a questo feed. Le soglie sono in `config/model.json`. I livelli CSV aggiornati negli ultimi cinque giorni hanno precedenza.
+
+Un rientro dalla VAL o dalla VAH richiede due chiusure dentro l’area e un engulfing o una rottura delle quattro barre precedenti. Il raggiungimento del POC, una chiusura fuori dall’area o una discontinuità fra barre annullano il setup. Le barre incomplete sono escluse. In assenza di dati affidabili la conferma manca. Il controllo finale sul grafico rimane manuale. Nessun ordine viene trasmesso.
+
+### Risultati e ricerca
+
+La [pagina Ricerca](https://braccialefabrizio-prog.github.io/fx-bias/#ricerca) confronta bias tassi, AMT, AMT concorde e AMT contrario. Gli ultimi due campioni sono sottoinsiemi dei segnali AMT e richiedono un bias direzionale. Il diario `data/observations` conserva anche i candidati esclusi con i motivi. `data/research-ledger.json` misura i risultati per versione, anno e regime a partire dalla prima chiusura della fase. Non viene ricostruito retroattivamente un profilo AMT mancante.
+
+Si simula una posizione per coppia, metodo e orizzonte alla volta, ingresso al fixing successivo, stop a 1,5 range, uscita allo stop o a scadenza, spread e swap stimati. R è la distanza iniziale dallo stop. MAE e MFE usano i fixing. Il drawdown aggrega i risultati chiusi per giornata. Il confronto selezionate/escluse usa le stesse uscite per entrambe, senza inversioni, e può differire dalla pagella ufficiale. Le esposizioni su più cross possono essere correlate.
+
+Il modello beta-binomiale sperimentale usa la frequenza della strategia, il regime della griglia, le valute comuni e lo storico della coppia. La verifica annuale confronta l’errore di Brier con la frequenza della sola strategia, usando solo esiti già chiusi all’inizio di ogni anno. Queste stime non condizionano le scelte operative. In [Validazione](https://braccialefabrizio-prog.github.io/fx-bias/#validazione) il campione delle idee simulate è distinto da quello di tutti i segnali della griglia.
+
+### Riprodurre la calibrazione al 17 dicembre 2026
+
+Per riprodurre le stime serve lo stesso archivio di input. Gli aggiornamenti successivi possono modificare la copertura. I dati storici caricati in blocco usano calendari di pubblicazione stimati. Le festività e le revisioni precedenti alla raccolta dal vivo possono restare imprecise.
+
+```sh
+npm ci
+npm test
+mkdir -p /tmp/fx-ricerca
+node tools/reconstruct.mjs decide --from 2017-01-01 --to 2026-12-17 --out /tmp/fx-ricerca/all.jsonl
+node tools/reconstruct.mjs ledger --in /tmp/fx-ricerca/all.jsonl --out /tmp/fx-ricerca/ideas.json
+node tools/calibrate.mjs fit --ideas /tmp/fx-ricerca/ideas.json --out /tmp/fx-ricerca/calibration.json
+node tools/check-replay.mjs 2022-10-12 2024-03-15 2026-12-17 --decisions /tmp/fx-ricerca/all.jsonl
+```
+
 ## Come funziona
 
 ```
@@ -43,9 +77,9 @@ GitHub Pages è pubblico se il repository è pubblico. Per una dashboard privata
 | Retail | Myfxbook (API con credenziali) | pagina pubblica letta live; API da credenziali |
 | S&P 500, VIX, WTI | FRED | formato documentato |
 | **Curve OIS / futures sui tassi** | nessuna fonte gratuita → **import CSV** `ois` | — |
-| **Effettivi macro e revisioni** | **import CSV** `macro_releases` | — |
-| **Livelli AMT (VAH, VAL, POC)** | **import CSV** `amt_levels` o inserimento manuale | — |
-| Metalli industriali | **import CSV** `commodities` (serie `COPPER`) | — |
+| Effettivi macro e revisioni | Feed macro e CSV `macro_releases` | secondo copertura |
+| Livelli AMT (VAH, VAL, POC) | Dukascopy M15 o CSV `amt_levels` | verifica sul grafico |
+| Metalli industriali | Dukascopy o CSV `commodities` (serie `COPPER`) | contesto |
 
 Qualunque fonte che fallisce compare in rosso in *Fonti e dati* con l'alternativa CSV. Le coppie senza tassi coerenti per entrambe le valute risultano "Dati insufficienti".
 
@@ -130,12 +164,12 @@ Il motore misura il movimento della valuta tra il fixing BCE prima dell’annunc
 
 ## Tassi a breve (metodo "ois")
 
-Senza curve OIS a pagamento, il metodo "ois" usa ora il tasso a breve a circa 1 anno scaricato ogni notte dalle stesse fonti ufficiali dei 2 anni: OIS dove la banca centrale pubblica la curva (GBP: curva OIS SONIA della BoE; AUD: OIS 6 mesi della tabella RBA F1, con alternative automatiche se la serie manca), altrimenti titoli di Stato o bill a 1 anno (USD Treasury 1 anno da FRED, EUR curva AAA BCE 1 anno, JPY JGB 1 anno MOF, CHF Confederazione 1 anno SNB, CAD Treasury bill 1 anno BoC, NZD titolo di Stato 1 anno RBNZ B2). Il tasso a 1 anno riassume le mosse attese della banca centrale nei prossimi 12 mesi ed è più vicino alla politica monetaria del 2 anni. Le serie sono `data/series/ois.*.json`; un import CSV OIS manuale, se usato, sovrascrive gli stessi giorni. Il motore usa questo metodo quando c'è per entrambe le valute della coppia, altrimenti il proxy a 2 anni; il backtest valuta entrambi.
+Il codice `ois` indica un tasso a breve. Per GBP usa la curva SONIA, per USD, EUR, JPY, CHF e NZD una scadenza governativa di circa un anno, se disponibile. Per CAD e AUD si ricorre al biennale. I tassi a breve richiedono entrambe le valute della coppia sullo stesso metodo. I CSV manuali sono utilizzabili dal momento dell’importazione o dalla successiva data di disponibilità dichiarata.
 
-### Eccezioni: CAD e NZD
-
-- **CAD** resta sul proxy a 2 anni: la Bank of Canada pubblica i Treasury bill a 1 anno solo una volta a settimana, troppo poco per un segnale giornaliero.
-- **NZD**: la RBNZ rifiuta i download automatici dai server (HTTP 403), quindi senza intervento NZD non ha tassi. Scarica dal browser il file B2 Daily close (`hb2-daily-close.xlsx`, pagina Wholesale interest rates della RBNZ) e caricalo così com'è in `data/imports`: il run ricava titolo di Stato a 2 anni (`y2.NZD`) e a 1 anno (`ois.NZD`) e archivia il file. Basta ripeterlo una volta a settimana; per lo storico dal 2016 serve anche una volta il file `hb2-daily-close-1985-2017.xlsx`.
+- **AUD** usa la tabella F2 della RBA. Dal 29 dicembre 2023 si applica il calendario ordinario del venerdì alle 14 di Sydney per le osservazioni fino al mercoledì. Il primo scarico effettivo limita l’uso in tempo reale.
+- **CHF** prova i cubi SNB e il CSV giornaliero. La pubblicazione mensile conserva il proprio ritardo. I dati più vecchi di quattro giorni di calendario non alimentano il segnale giornaliero.
+- **NZD** tenta il download RBNZ B2. Se il server lo rifiuta si può inserire `hb2-daily-close.xlsx` in `data/imports`. Il processo ricava le scadenze a uno e due anni.
+- **Riserva facoltativa** in `config/sources.json`. `reserve2y.url` accetta un CSV HTTPS pubblico conforme a `templates/yields_2y.csv`. `reserve2y.sources` contiene i nomi esatti dei fornitori ammessi. Lasciare vuoto se manca un feed autorizzato. Il recupero automatico integra solo date recenti mancanti per AUD, CHF e NZD, a partire dall’istante di download. Il repository è pubblico, evitare credenziali o dati con restrizioni di ridistribuzione.
 
 ## Fase 2: lettura serale, sorprese macro, materie prime
 

@@ -46,14 +46,14 @@ export function updateIdeas(ledger, cards, cfg, { day, now, model }) {
   // 1. nuove idee e inversioni
   for (const c of cards) for (const h of cfg.horizons) {
     const st = c.strategy?.[h], k = st?.operativo ? st.best : null; if (!k) continue;
-    const cur = ideas.find(x => x.pair === c.pair && x.h === h && open(x));
+    const cur = ideas.find(x => x.pair === c.pair && x.h === h && open(x) && !x.reversed_day);
     if (cur && cur.dir === k.dir) { if (cur.withdrawn_day) delete cur.withdrawn_day; continue; }
-    if (cur) Object.assign(cur, { reversed_day: day }); // l'inversione chiude la vecchia idea al prossimo controllo dei prezzi
+    if (cur) cur.reversed_day = day; // l'inversione chiude la vecchia idea al prossimo controllo dei prezzi
     if (ideas.some(x => x.id === `${day}-${c.pair}-${h}`)) continue;
     // dopo uno stop, niente nuova idea nello stesso verso per h sedute: evita di rientrare a ripetizione contro un movimento che continua
     const ch = c.chart?.dates || [], since = d => ch.filter(x => x > d && x <= day).length;
     if ((conf.cooldownAfterStop ?? true) && ideas.some(x => x.pair === c.pair && x.h === h && x.dir === k.dir && x.exit_why === 'stop' && since(x.exit_day) < h)) continue;
-    ideas.push({ id: `${day}-${c.pair}-${h}`, pair: c.pair, h, dir: k.dir, strategy: k.strategy, label: k.label, score: k.score, model,
+    ideas.push({ id: `${day}-${c.pair}-${h}`, pair: c.pair, h, dir: k.dir, strategy: k.strategy, label: k.label, score: k.score, model, carry: c.carry || null,
       signal_day: day, opened_at: now, status: 'in attesa', card: ideaCard(c, h, cfg) });
   }
   // 2. ritiri (solo annotati: l'idea segue le sue regole di uscita)
@@ -67,8 +67,8 @@ export function updateIdeas(ledger, cards, cfg, { day, now, model }) {
     if (x.status === 'in attesa') {
       const i = ch.dates.findIndex(d => d > x.signal_day && d <= day); if (i < 0) continue;
       const ru = riskUnit(ch.price, i - 1, x.h, cfg.uor?.riskLookback ?? 252); if (!ru || !ch.price[i]) continue;
-      const entry = ch.price[i], stopPct = stopRange * ru, cost = tradeCostPct(b, q, entry, x.dir, x.h, null, null, cfg);
-      Object.assign(x, { status: 'aperta', entry_day: ch.dates[i], entry, stop_pct: r2(stopPct), cost_r: r2(cost / stopPct),
+      const entry = ch.price[i], stopPct = stopRange * ru, cost = tradeCostPct(b, q, entry, x.dir, x.h, x.carry?.base, x.carry?.quote, cfg);
+      Object.assign(x, { status: 'aperta', entry_day: ch.dates[i], entry, stop_pct: +stopPct.toFixed(7), cost_r: r2(cost / stopPct),
         stop: +(entry * Math.exp(-x.dir * stopPct / 100)).toPrecision(6), target_2r: +(entry * Math.exp(x.dir * 2 * stopPct / 100)).toPrecision(6) });
     }
     if (x.status !== 'aperta') continue;
@@ -78,18 +78,20 @@ export function updateIdeas(ledger, cards, cfg, { day, now, model }) {
       const p = ch.price[i]; if (!p) continue; n++;
       const R = Math.log(p / x.entry) * 100 * x.dir / x.stop_pct; mae = Math.min(mae, R); mfe = Math.max(mfe, R);
       if (R <= -1) { exit = { i, why: 'stop' }; break; }
-      if (x.reversed_day && ch.dates[i] >= x.reversed_day) { exit = { i, why: 'invertita' }; break; }
+      if (x.reversed_day && ch.dates[i] > x.reversed_day) { exit = { i, why: 'invertita' }; break; }
       if (n >= x.h) { exit = { i, why: 'scadenza' }; break; }
     }
     Object.assign(x, { sessions: n, mae_r: r2(mae), mfe_r: r2(mfe) });
     const last = ch.dates.findLastIndex(d => d <= day);
     x.last_day = ch.dates[last]; x.last_r = ch.price[last] ? r2(Math.log(ch.price[last] / x.entry) * 100 * x.dir / x.stop_pct) : null;
     if (exit) {
+      const actualCost = tradeCostPct(b, q, x.entry, x.dir, n, x.carry?.base, x.carry?.quote, cfg) / x.stop_pct;
+      x.cost_r = r2(actualCost);
       const gross = Math.log(ch.price[exit.i] / x.entry) * 100 * x.dir / x.stop_pct;
-      Object.assign(x, { status: 'chiusa', exit_day: ch.dates[exit.i], exit: ch.price[exit.i], exit_why: exit.why, r: r2(gross - (x.cost_r || 0)), closed_at: now });
+      Object.assign(x, { status: 'chiusa', exit_day: ch.dates[exit.i], exit: ch.price[exit.i], exit_why: exit.why, r: r2(gross - actualCost), closed_at: now });
     }
   }
-  return { updated_at: now, rules: { stopRange, entry: 'fixing successivo al segnale', exit: 'h sedute o stop ai fixing', costs: 'spread e ricarico swap' }, ideas };
+  return { updated_at: now, rules: { stopRange, entry: 'fixing successivo al segnale', exit: 'h sedute o stop ai fixing', costs: 'spread, ricarico e carry 2 anni se disponibile, su sedute effettive' }, ideas };
 }
 
 /**

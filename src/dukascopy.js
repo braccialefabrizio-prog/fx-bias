@@ -53,3 +53,17 @@ export async function intradayReaction(ccy, releaseIso, currencies, { afterMin =
   }
   return { ccy, time_utc: new Date(t).toISOString(), after_min: afterMin, pairs };
 }
+
+/** OHLC e volume bid per il profilo AMT. Le barre incomplete vengono
+ * escluse dall'analisi. L'inversione scambia anche massimo e minimo. */
+export async function profileBars(pair, from, to) {
+  const instrument = await pairInstrument(pair.slice(0,3), pair.slice(3));
+  if (!instrument) throw new Error('Strumento assente');
+  const data = await (await load()).getHistoricalRates({ ...BASE, instrument:instrument.id,
+    timeframe:'m15', volumes:true, retryCount:1, dates:{ from:new Date(from), to:new Date(to) } });
+  return data.map(r => ({
+    t: +new Date(r.timestamp), volume: r.volume,
+    ...(instrument.inverted ? {open:1/r.open, high:1/r.low, low:1/r.high, close:1/r.close}
+      : {open:r.open, high:r.high, low:r.low, close:r.close})
+  }));
+}

@@ -12,6 +12,11 @@
       "dayOffset": 0
     }
   },
+  "reserve2y": {
+    "_nota": "Facoltativo. CSV HTTPS pubblico conforme a templates/yields_2y.csv. Inserire in sources i nomi esatti dei fornitori autorizzati. Solo date mancanti recenti per AUD, CHF e NZD.",
+    "url": "",
+    "sources": []
+  },
   "yields2y": {
     "USD": {
       "provider": "FRED",
@@ -80,6 +85,7 @@
     "AUD": {
       "provider": "RBA",
       "series": "FCMYGBAG2D",
+      "calendar": "F2 weekly from 2023-12-29, Friday 14:00 Sydney, observations through Wednesday",
       "verifica": "formato documentato",
       "publish": {
         "time": "17:00",
@@ -90,7 +96,7 @@
     "NZD": {
       "provider": "RBNZ",
       "series": "INM.DG102.NZZCF",
-      "url": "https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close.xlsx",
+      "url": "https://rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close.xlsx",
       "archive": "https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close-1985-2017.xlsx",
       "label": "B2 Daily close, titolo di Stato a 2 anni",
       "verifica": "formato documentato",
@@ -102,7 +108,7 @@
     }
   },
   "front1y": {
-    "_nota": "Tassi a breve a circa 1 anno: OIS dove la banca centrale pubblica la curva (GBP, AUD), altrimenti titoli di Stato o bill a 1 anno. Riassumono le mosse attese della banca centrale nei prossimi 12 mesi. Alimentano il metodo 'ois' (preferito quando disponibile per entrambe le valute). CAD e AUD restano sul 2 anni. AUD: nella tabella RBA F1 le serie OIS e Treasury Note non sono più aggiornate. CAD: la Bank of Canada pubblica i bill a 1 anno solo una volta a settimana. NZD: la RBNZ rifiuta i download automatici dai server; il file B2 si carica a mano in data/imports.",
+    "_nota": "Tassi a breve a circa 1 anno: OIS dove la banca centrale pubblica la curva (GBP), altrimenti titoli di Stato o bill a 1 anno. Riassumono le mosse attese della banca centrale nei prossimi 12 mesi. Alimentano il metodo 'ois' (preferito quando disponibile per entrambe le valute). CAD e AUD restano sul 2 anni. AUD: nella tabella RBA F1 le serie OIS e Treasury Note non sono più aggiornate. CAD: la Bank of Canada pubblica i bill a 1 anno solo una volta a settimana. Per NZD il file B2 può essere importato da data/imports in caso di errore di rete.",
     "USD": {
       "provider": "FRED",
       "series": "DGS1",
@@ -167,7 +173,7 @@
       "provider": "RBNZ",
       "series": "",
       "years": 1,
-      "url": "https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close.xlsx",
+      "url": "https://rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close.xlsx",
       "archive": "https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close-1985-2017.xlsx",
       "label": "B2 Daily close, titolo di Stato a 1 anno",
       "verifica": "formato documentato",

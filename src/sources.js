@@ -1,4 +1,5 @@
 // Connettori alle fonti. Ogni parser è separato dal download per poterlo testare con dati reali salvati.
+import { f2Release } from './rate-calendar.js';
 import { dailyCloses } from './dukascopy.js';
 import { boeYields, snbYields } from './sovereign-yields.js';
 import { availableAt, parseCsv, csvObjects, toNum, addDays } from './util.js';
@@ -214,6 +215,13 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, frontStarts 
 
   // Rendimenti a 2 anni (proxy2y) e tassi a breve a circa 1 anno (metodo "ois": OIS dove la banca centrale lo pubblica,
   // altrimenti titoli di Stato o bill a 1 anno). Stessi fornitori, scadenza diversa.
+  // Un unico B2 per entrambi i tenori. Usa il link dell'indice pubblico
+  // della banca e conserva il file già importato se il download fallisce.
+  const downloads = new Map();
+  const book = url => {
+    if (!downloads.has(url)) downloads.set(url, http(url, {as:'buf',tries:1,timeoutMs:20000}));
+    return downloads.get(url);
+  };
   const blocks = [{ key: 'yields2y', prefix: 'y2.', tag: '2y', starts: yieldStarts, fallback: 'import CSV yields_2y', desc: c => `Rendimento governativo 2 anni ${c}`, proxy: true },
     { key: 'front1y', prefix: 'ois.', tag: 'breve', starts: frontStarts, fallback: 'import CSV ois', desc: c => `Tasso a breve (circa 1 anno) ${c}`, proxy: false }];
   for (const B of blocks) for (const [c, s] of Object.entries(src[B.key] || {}).filter(([k]) => !k.startsWith('_'))) {
@@ -236,7 +244,11 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, frontStarts 
       else if (s.provider === 'SNB') rows = await snbYields(http, s.cube, from, s.tenor || '2J', today);
       else if (s.provider === 'BOE') rows = await boeYields(http, from, today, { curve: s.curve || 'nominal', tenor: s.tenor || 2 });
       else if (s.provider === 'RBNZ') {
-        rows = await parseRbnz(await http(s.url, { as: 'buf' }), s.series, s.years || 2);
+        try { rows = await parseRbnz(await book(s.url), s.series, s.years || 2); }
+        catch (e) {
+          if (!s.url.startsWith('https://rbnz.govt.nz/')) throw e;
+          rows = await parseRbnz(await book(s.url.replace('https://rbnz.govt.nz/', 'https://www.rbnz.govt.nz/')), s.series, s.years || 2);
+        }
         if (from < '2018-01-01') {
           try {
             const history = await parseRbnz(await http(s.archive, { as: 'buf' }), s.series, s.years || 2);
@@ -246,7 +258,10 @@ export async function fetchAll(cfg, src, { start, yieldStarts = {}, frontStarts 
       }
       const col = rows.column; rows = rows.filter(r => r.d && r.d >= from && r.v != null).sort((a, b) => a.d.localeCompare(b.d)); rows.column = col;
       if (!rows.some(r => r.v != null)) throw new Error('nessun valore numerico');
-      out.series.push({ id: B.prefix + c, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: B.desc(c), proxy: B.proxy, verifica: s.verifica, ...(rows.column?.cube ? { snbCube: rows.column.cube } : {}) }, obs: withAvail(rows, s.publish) });
+      out.series.push({ id: B.prefix + c, meta: { source: s.label ? `${s.provider} – ${s.label}` : s.provider, unit: '% annuo', desc: B.desc(c), proxy: B.proxy, verifica: s.verifica, ...(rows.column?.cube ? { snbCube: rows.column.cube } : {}) }, obs: withAvail(rows, s.publish).map(o => ({
+          ...o, x: {feed: rows.column?.cube || s.provider},
+          ...(s.provider === 'RBA' && o.d >= '2023-12-29' ? {avail:f2Release(o.d)} : {})
+        })) });
       ok(name, { rows: rows.length, last: rows.at(-1)?.d, ...(rows.column ? { message: 'colonna usata: ' + rows.column.how } : {}) });
     } catch (e) { ko(name, e, { fallback: s.provider === 'RBNZ' ? 'scarica hb2-daily-close.xlsx dal sito RBNZ e caricalo in data/imports' : B.fallback }); }
   }
@@ -330,3 +345,32 @@ async function fred(id, start, env) {
   return parseFredCsv(await http(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${start}`), id);
 }
 export { addDays };
+
+// Feed facoltativo di rendimenti governativi. Nessuna sovrascrittura di
+// osservazioni ufficiali o retrodatazione al giorno della quotazione.
+export async function reserveYields(config, series, now, fetcher = http) {
+  const source = 'Biennali di riserva', rows = {}, seen = new Set();
+  try {
+    const url = new URL(config.url);
+    if (url.protocol!=='https:' || url.username || url.password || !Array.isArray(config.sources) || !config.sources.length)
+      throw new Error('Configurare URL HTTPS pubblico e nomi dei fornitori');
+    const csv = await fetcher(url.href,{tries:1,timeoutMs:15000});
+    const at = new Date(Math.max(Date.parse(now),Date.now())).toISOString();
+    if (typeof csv!=='string' || csv.length>250000) throw new Error('Risposta non valida');
+    const [header,...data] = parseCsv(csv);
+    if (header?.join()!=='date,currency,yield_pct,source' || !data.length) throw new Error('CSV privo di intestazione o vuoto');
+    const today = now.slice(0,10);
+    for (const row of data) {
+      const [d,c,value,name] = row.map(v=>v.trim());
+      if (!['AUD','CHF','NZD'].includes(c)) continue;
+      if (row.length!==4 || !config.sources.includes(name) || !/^\d{4}-\d\d-\d\d$/.test(d) ||
+          !Number.isFinite(Date.parse(d)) || new Date(d).toISOString().slice(0,10)!==d || d>today ||
+          !/^-?\d+(\.\d+)?$/.test(value) || +value < -2 || +value > 25 || seen.has(c+d))
+        throw new Error('Fonte, data o rendimento non valido, oppure riga duplicata');
+      seen.add(c+d);
+      if (d<addDays(today,-4) || [0,6].includes(new Date(d).getUTCDay()) || series[c]?.obs.some(x=>x.d===d)) continue;
+      (rows[c] ||= []).push({d,v:+value,avail:at,x:{feed:'csv',source:name}});
+    }
+    return {rows,at,health:{source,status:'ok',rows:Object.values(rows).flat().length}};
+  } catch(e) { return {rows:{},health:{source,status:'errore',message:e.message.slice(0,100)}}; }
+}

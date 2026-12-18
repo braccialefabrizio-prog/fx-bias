@@ -1,4 +1,4 @@
-import { addDays, toNum } from './util.js';
+import { addDays, toNum, parseCsv } from './util.js';
 
 function excelDate(value) {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
@@ -58,6 +58,21 @@ export function swissConfederation2y(cube, tenor = '2J', cubeId = 'rendeiduebd')
   return matches[0];
 }
 
+// Anche il CSV ufficiale identifica il titolo dalla colonna D0. Non si
+// accettano altre scadenze o indici di emittenti privati.
+export function snbDailyCsv(text, tenor) {
+  const csv = parseCsv(text, ';'), h = csv.findIndex(r=>r.includes('Date') && r.includes('D0') && r.includes('Value'));
+  if (h < 0) throw new Error('CSV SNB senza Date/D0/Value');
+  const field = (r,k) => r[csv[h].indexOf(k)]?.trim();
+  const out = csv.slice(h+1).filter(r=>field(r,'D0')===tenor)
+    .map(r=>({d:field(r,'Date'),v:toNum(field(r,'Value'))}))
+    .filter(r=>/^\d{4}-\d\d-\d\d$/.test(r.d) && Number.isFinite(r.v) && r.v>=-5 && r.v<=25)
+    .sort((a,b)=>a.d.localeCompare(b.d));
+  if (!out.length || new Set(out.map(o=>o.d)).size!==out.length) throw new Error('CSV SNB assente o ambiguo');
+  out.column = {how:'SNB rendoblid CSV ' + tenor, cube:'rendoblid'};
+  return out;
+}
+
 async function snbCube(http, cubeId, start, tenor) {
   const base = 'https://data.snb.ch/api/cube/' + cubeId + '/data/json/en';
   const query = new URLSearchParams({ fromDate: start, dimSel: cubeId === 'rendoblid' ? `D0(${tenor})` : `D0(CHF),D1(${tenor})` });
@@ -72,6 +87,13 @@ export async function snbYields(http, cubeIds, start, tenor = '2J', today = new 
   for (const id of [].concat(cubeIds)) {
     try { const rows = await snbCube(http, id, start, tenor); if (rows.length && (!best || rows.at(-1).d > best.at(-1).d)) best = rows; }
     catch (e) { errs.push(`${id}: ${e.message}`); }
+  }
+  if ([].concat(cubeIds).includes('rendoblid') && (!best || best.at(-1).d < addDays(today,-4))) {
+    try {
+      const query = new URLSearchParams({fromDate:start,dimSel:'D0('+tenor+')'});
+      const rows = snbDailyCsv(await http('https://data.snb.ch/api/cube/rendoblid/data/csv/en?'+query),tenor);
+      if (rows.at(-1).d <= today && (!best || rows.at(-1).d>best.at(-1).d)) best=rows;
+    } catch (e) { errs.push('rendoblid CSV: '+e.message); }
   }
   if (!best) throw new Error('SNB: nessun cubo con dati (' + errs.join(' · ') + ')');
   // giornaliero solo se l'ultimo dato è di questi giorni; altrimenti vale la regola di pubblicazione mensile

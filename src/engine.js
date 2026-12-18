@@ -1,5 +1,6 @@
 // Motore: differenziali di tasso attesi, score di repricing, contesto (COT, retail, macro, regime) e scheda coppia.
 // Il segnale di base usa SOLO i tassi. COT, retail e macro spiegano o mettono in dubbio la tesi, senza pesi numerici.
+import { rateTimeline } from './rate-calendar.js';
 import { cbToneAsOf } from './macrocb.js';
 import { signalInstant, std, mean, corr, percentileRank, round, addDays, availableAt } from './util.js';
 import { valueAt } from './store.js';
@@ -80,19 +81,14 @@ export function rateSignal(rA, rB, h, cfg) {
   }
   return { D, dl, sd, z, st };
 }
-export function monthlyAvail(d, mo) {
-  const [y, m] = d.split('-').map(Number), next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
-  return availableAt(next, { time: mo.time || '12:00', tz: mo.tz || 'UTC', dayOffset: mo.dayOffset ?? 1 });
-}
-/** Sceglie il metodo coerente per entrambe le valute: OIS se presente per tutte e due, altrimenti proxy 2y se ammessa. */
+export { monthlyAvail } from './rate-calendar.js';
 export function rateArrays(S, cfg, dates, instants) {
-  const A = {};
-  for (const m of ['ois', 'proxy2y']) { A[m] = {}; for (const c of cfg.currencies) {
-    const id = (m === 'ois' ? 'ois.' : 'y2.') + c, mo = S.series[id]?.meta?.snbCube === 'rendoblid' ? null : cfg.rateMethods.monthly?.[c]; // la panoramica SNB giornaliera non ha il ritardo mensile
-    // fonti che pubblicano i dati giornalieri una volta al mese (SNB): ogni giorno diventa noto solo a inizio mese successivo
-    const series = mo && S.series[id] ? { ...S.series[id], obs: S.series[id].obs.map(o => ({ ...o, avail: [o.avail, monthlyAvail(o.d, mo)].sort().at(-1) })) } : S.series[id];
-    A[m][c] = alignAsOf(series, dates, instants, mo?.maxStaleDays ?? cfg.rateMethods.maxStaleDays);
-  } }
+  const A = { ois: {}, proxy2y: {} };
+  for (const m of Object.keys(A)) for (const c of cfg.currencies) {
+    const id = (m === 'ois' ? 'ois.' : 'y2.') + c;
+    const obs = rateTimeline(S.series[id], id, cfg);
+    A[m][c] = alignAsOf({ obs }, dates, instants, cfg.rateMethods.maxStaleDays);
+  }
   return A;
 }
 export function chooseMethod(A, cfg, b, q, i) {
@@ -169,10 +165,11 @@ export function surpriseSigma(m, hist, cfg) {
 export function macroContext(macro, ccy, fromInstant, instant, cfg) {
   const out = [];
   const cutoff = Date.parse(instant), since = Date.parse(fromInstant);
-  const rel = macro.filter(m => m.ccy === ccy && Date.parse(m.time_utc) <= cutoff && Date.parse(m.time_utc) > since && m.actual != null);
+  const known = m => !m.imported_at || Date.parse(m.imported_at) <= cutoff;
+  const rel = macro.filter(m => known(m) && m.ccy === ccy && Date.parse(m.time_utc) <= cutoff && Date.parse(m.time_utc) > since && m.actual != null);
   for (const m of rel) {
     const released = Date.parse(m.time_utc);
-    const hist = macro.filter(x => x.ccy === ccy && x.indicator === m.indicator && Date.parse(x.time_utc) < released && x.consensus != null && x.actual != null)
+    const hist = macro.filter(x => known(x) && x.ccy === ccy && x.indicator === m.indicator && Date.parse(x.time_utc) < released && x.consensus != null && x.actual != null)
       .sort((a, b) => Date.parse(a.time_utc) - Date.parse(b.time_utc)).slice(-cfg.macro.surpriseLookbackObs).map(x => x.actual - x.consensus);
     const surprise = m.consensus != null ? m.actual - m.consensus : null;
     const { sd, src: sigma_source } = surpriseSigma(m, hist, cfg);
@@ -257,7 +254,7 @@ export function macroEventReactions(releases, allPrices, dates, last, cfg, asOf,
     const tones = new Set(directional.map(m => m.tone));
     const lead = directional.find(m => comparableSurprise(m, cfg));
     const news = tones.size === 1 && lead ? lead : { ...group[0], tone: null };
-    const intra = intraday.find(x => x.ccy === news.ccy && Date.parse(x.time_utc) === Date.parse(news.time_utc));
+    const intra = intraday.find(x => (!asOf || !x.fetched_at || Date.parse(x.fetched_at) <= Date.parse(asOf)) && x.ccy === news.ccy && Date.parse(x.time_utc) === Date.parse(news.time_utc));
     const { price_vs_news, ...move } = macroReaction(news, allPrices, dates, last, cfg, asOf, intra);
     for (const m of group) Object.assign(m, move);
     if (!price_vs_news) continue;
@@ -338,26 +335,40 @@ export function regimeOf(price, D, ctx, i, cfg, b, q) {
   return { window: W, drivers, main: stable[0] || null };
 }
 
+// Cache delle sole serie causali per la ricostruzione. Ogni colonna usa il
+// cutoff della sua seduta. La griglia matura separatamente alla data di uscita.
+export function prepareReplay(S, cfg) {
+  const dates = buildCalendar(S, cfg), instants = dates.map(d => signalInstant(d, cfg));
+  const A = rateArrays(S, cfg, dates, instants), ctx = marketDriversAsOf(S, dates, instants, cfg);
+  const prices = pairsOf(cfg).map(([b,q]) => ({ b, q, price: pairPrices(S, dates, b, q) }));
+  const rates = new Map();
+  for (const { b,q } of prices) for (const m of Object.keys(A)) for (const h of cfg.horizons) {
+    rates.set([b,q,m,h].join('|'), rateSignal(A[m][b].v, A[m][q].v, h, cfg));
+  }
+  return { dates, instants, A, ctx, prices, rates };
+}
+
 /* ---------- calcolo completo ---------- */
-export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals = null } = {}) {
+export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals = null, replay = null } = {}) {
   const nowDay = now.slice(0, 10);
-  const dates = buildCalendar(S, cfg);
+  const dates = replay ? replay.dates.slice(0, replay.dates.indexOf(nowDay) + 1) : buildCalendar(S, cfg);
   if (!dates.length) dates.push(nowDay); // nessun dato: tutte le coppie risultano "Dati insufficienti"
   let last = dates.length - 1;
   while (last > 0 && dates[last] > nowDay) last--;
-  const instants = dates.map(d => signalInstant(d, cfg));
+  const instants = replay ? replay.instants.slice(0, last + 1) : dates.map(d => signalInstant(d, cfg));
+  if (replay && (!replay.dates.includes(nowDay) || now < instants[last])) throw new Error("Seduta non disponibile per la ricostruzione");
   const T = instants[last] < now ? instants[last] : now;
   const cutoffs = instants.map(t => t < T ? t : T);
-  const A = rateArrays(S, cfg, dates, cutoffs);
+  const A = replay?.A || rateArrays(S, cfg, dates, cutoffs);
   const ctx = marketDriversAsOf(S, dates, cutoffs, cfg);
-  const allPrices = pairsOf(cfg).map(([b, q]) => ({ b, q, price: pairPrices(S, dates, b, q) }));
+  const allPrices = replay ? replay.prices.map(p => ({ ...p, price: p.price.slice(0, last + 1) })) : pairsOf(cfg).map(([b, q]) => ({ b, q, price: pairPrices(S, dates, b, q) }));
   const cotNow = Object.fromEntries(cfg.currencies.map(c => [c, cotAsOf(S.cot, c, T, cfg)]));
   const tffNow = Object.fromEntries(cfg.currencies.map(c => [c, tffAsOf(S.cotTff, c, T, cfg)]));
   const fromMacro = instants[Math.max(0, last - cfg.macro.recentSessions)];
   const macroNow = Object.fromEntries(cfg.currencies.map(c => [c, macroContext(S.macro, c, fromMacro, T, cfg)]));
   const macroAlerts = Object.fromEntries(cfg.currencies.map(c => [c,
     macroEventReactions(macroNow[c], allPrices, dates, last, cfg, T, S.macroIntraday || [])]));
-  const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T, dates) : null;
+  const U = cfg.uor ? globalUor(S, cfg, ctx, allPrices, last, T, replay ? null : dates) : null;
   const TOT = termsOfTrade(ctx, dates, last, cfg);
   const CBT = cbToneAsOf(S.cbTone || [], T, cfg);
   const SURP = Object.fromEntries(cfg.currencies.map(c => [c, surpriseIndex(S.macro || [], c, T, cfg)]));
@@ -370,7 +381,7 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
     const H = {};
     for (const h of cfg.horizons) {
       if (!method) { H[h] = { status: 'dati_insufficienti', reason: missingReason(A, cfg, b, q, last) }; continue; }
-      const s = rateSignal(rA, rB, h, cfg);
+      const s = replay?.rates.get([b,q,method,h].join('|')) || rateSignal(rA, rB, h, cfg);
       const i = last;
       H[h] = { status: s.st[i], D: round(s.D[i], 1), D_prev: round(s.D[i - h], 1), delta: round(s.dl[i], 1), sd: round(s.sd[i], 2), z: round(s.z[i], 2),
         dA: rA[i] != null && rA[i - h] != null ? round((rA[i] - rA[i - h]) * 100, 1) : null, dB: rB[i] != null && rB[i - h] != null ? round((rB[i] - rB[i - h]) * 100, 1) : null,
@@ -378,12 +389,14 @@ export function computeAll(S, cfg, { now = new Date().toISOString(), prevSignals
         reason: s.st[i] === 'dati_insufficienti' ? (s.D[i] == null ? missingReason(A, cfg, b, q, last) : 'storico insufficiente per la volatilità (servono ' + cfg.minVolObs + ' variazioni)') : null };
       if (h === cfg.horizons[0]) H._series = s;
     }
-    const Dser = H._series?.D || []; delete H._series;
-    const reg = method ? regimeOf(price, Dser, ctx, last, cfg, b, q) : null;
+    const Dser = H._series?.D.slice(0,last + 1) || []; delete H._series;
+    const reg = regimeOf(price, Dser, ctx, last, cfg, b, q);
     // la dislocazione usa sempre il metodo indicato in config (2 anni: nel backtest rende molto più del tasso a 1 anno)
-    const dm = cfg.uor?.dislocMethod, Ddis = dm && A[dm]?.[b] && A[dm]?.[q] ? rateDifferential(A[dm][b].v, A[dm][q].v) : null;
+    const dm = cfg.uor?.dislocMethod;
+    const Ddis = dm && A[dm]?.[b] && A[dm]?.[q] ? (replay?.rates.get([b,q,dm,cfg.horizons[0]].join('|'))?.D.slice(0,last + 1) || rateDifferential(A[dm][b].v, A[dm][q].v)) : null;
     const uor = U ? pairUor(cfg, price, method ? Dser : null, last, { b, q, ctx, cot: S.cot, instant: T, Ddis }) : null;
-    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, tff: tffNow, monthEnd: ME, tot: TOT, surp: SURP, cbt: CBT, macro: macroNow, macroAlerts, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair), events: S.events, reg, now, prevSignals, uor, U });
+    const card = buildCard({ cfg, pair, b, q, method, H, A, last, dates, instants, price, Dser, cot: cotNow, tff: tffNow, monthEnd: ME, tot: TOT, surp: SURP, cbt: CBT, macro: macroNow, macroAlerts, retail: retailAsOf(S.retail, pair, T), amt: latestAmt(S.amt, pair, T, cfg), events: S.events, reg, now, prevSignals, uor, U });
+    card.carry = { base: A.proxy2y[b].v[last], quote: A.proxy2y[q].v[last] };
     card.banks = reportsForPair(S.reports || [], pair, dates[last]).map(br => { const d = divergences(br, cfg.horizons, H, cotNow[b], cotNow[q]); return { ...br, diverge: d.out, agree: d.agree }; });
     cards.push(card);
     for (const h of cfg.horizons) signals.push({ generated_at: now, model_version: cfg.version, signal_date: dates[last], method, pair, h, ...H[h],
@@ -456,7 +469,7 @@ function missingReason(A, cfg, b, q, i) {
   if (!cfg.rateMethods.allowProxy) return 'OIS mancante per ' + mixed.join(' e ') + ' e proxy disattivata';
   return 'metodo non coerente tra le due valute';
 }
-const latestAmt = (amt, pair) => amt.filter(a => a.pair === pair).sort((x, y) => String(x.updated_at).localeCompare(String(y.updated_at))).at(-1) || null;
+const latestAmt = (amt, pair, at, cfg) => amt.filter(a => a.pair === pair && Date.parse(a.updated_at) <= Date.parse(at) && Date.parse(a.updated_at) >= Date.parse(at) - (cfg.amt?.maxAgeDays ?? 5) * 864e5 && a.val > 0 && a.val <= a.poc && a.poc <= a.vah && a.val < a.vah).sort((x, y) => String(x.updated_at).localeCompare(String(y.updated_at))).at(-1) || null;
 
 /* ---------- scheda coppia ---------- */
 const sg = (v, d = 1, u = '') => v == null ? '–' : (v > 0 ? '+' : '') + v.toFixed(d) + u;
@@ -539,15 +552,14 @@ export function buildCard(o) {
   // Invalidazione
   const invalid = cfg.horizons.filter(h => dirOf(H[h].status)).map(h => `${h} sedute: driver invalidato se il differenziale torna a ${H[h].D_prev} bp (livello pre-repricing; oggi ${H[h].D} bp).`);
   // AMT
-  const a = o.amt; let amtText = null;
-  if (a) { const st = d1 ? main.status : long.status; const hh = d1 ? h1 : h2; amtText = !dirOf(st) ? `Bias macro neutrale: nessun ingresso direzionale, livelli AMT ${a.session} (VAH ${a.vah}, POC ${a.poc}, VAL ${a.val}).` : `Bias macro ${LABEL[st].toLowerCase()} a ${hh} sedute, ingresso in attesa di accettazione ${dirOf(st) > 0 ? 'sopra la VAH (' + a.vah + ')' : 'sotto la VAL (' + a.val + ')'}; POC ${a.poc} come riferimento.`; }
+  const a = o.amt;
   // Driver principale e aggiornamento
   const driver = !method ? 'Dati insufficienti' : o.reg?.main ? `${o.reg.main.label} (ρ ${o.reg.main.r})` : `Tassi: ${main.delta != null ? sg(main.delta) + ' bp in ' + h1 + ' sedute' : 'differenziale ' + main.D + ' bp'}`;
   const upd = method ? [o.A[method][b].d[o.last], o.A[method][q].d[o.last]].filter(Boolean).sort()[0] : null;
-  const chartStart = Math.max(0, o.last - 259), chartEnd = o.last + 1;
-  const chart = { dates: o.dates.slice(chartStart, chartEnd), price: o.price.slice(chartStart, chartEnd).map(v => v == null ? null : +v.toPrecision(6)), D: o.Dser.slice(chartStart, chartEnd).map(v => v == null ? null : round(v, 1)) };
+  const chartStart = Math.max(0, o.last - Math.max(299, cfg.uor?.riskLookback + 2 * h2 || 0)), chartEnd = o.last + 1;
+  const chart = { dates: o.dates.slice(chartStart, chartEnd), price: o.price.slice(chartStart, chartEnd), D: o.Dser.slice(chartStart, chartEnd).map(v => v == null ? null : round(v, 1)) };
   return { pair, base: b, quote: q, method, method_label: method === 'ois' ? 'Tassi a breve (1 anno)' : method === 'proxy2y' ? 'Proxy rendimenti governativi a 2 anni' : null,
-    horizons: H, divergent: !!(d1 && d2 && d1 !== d2), why, changed, supports, doubts, context, missing, events: evs, weaken, invalid, amt: a, amt_text: amtText,
+    horizons: H, divergent: !!(d1 && d2 && d1 !== d2), why, changed, supports, doubts, context, missing, events: evs, weaken, invalid, amt: a,
     driver, rates_obs_date: upd, regime: o.reg, uor: o.uor, cot: { [b]: cb, [q]: cq }, cot_tff: o.tff ? { [b]: o.tff[b], [q]: o.tff[q] } : null, month_end: o.monthEnd && (b === 'USD' || q === 'USD') ? o.monthEnd : null, tot: o.tot ? { [b]: o.tot[b] ?? null, [q]: o.tot[q] ?? null } : null, surprise: o.surp ? { [b]: o.surp[b], [q]: o.surp[q] } : null, cb_tone: o.cbt ? { [b]: o.cbt[b] ?? null, [q]: o.cbt[q] ?? null } : null, retail: rt, chart,
     macro_react: [...(o.macroAlerts?.[b] || []), ...(o.macroAlerts?.[q] || [])] };
 }
