@@ -24,11 +24,12 @@ export function briefingPage(L) {
   const groups = L.model.horizons.map(h => {
     const active = ordered.filter(r => r.strategy?.[h]?.operativo && r.briefings?.[h]?.active);
     const ended = ordered.filter(r => r.briefings?.[h]?.state && !r.briefings[h].active);
-    return `<section class="brief-group"><h2>${h} sedute <span class="brief-meta">${active.length} ${active.length === 1 ? 'coppia operativa' : 'coppie operative'} su ${L.rows.length}</span></h2>
+    if (+h===20 && !active.length && !ended.length) return '<p class="wl-empty">Le 20 sedute restano nel contesto. <a href="#watchlist">Consulta la watchlist</a></p>';
+    return `<section class="brief-group"><h2>${h} sedute <span class="brief-meta">${active.length} ${active.length === 1 ? 'coppia selezionata' : 'coppie selezionate'} su ${L.rows.length}</span></h2>
       ${active.map(r => digestRow(r,h)).join('') || '<p class="mut">Nessuna coppia supera i criteri della griglia su questo orizzonte.</p>'}
       ${ended.length ? `<h3 class="review-title">Idee precedenti da riesaminare</h3><ul>${ended.map(r => `<li><a href="${link(r.pair,h)}">${fmtPair(r.pair)}</a> · ${esc(r.briefings[h].state)}. ${esc(r.briefings[h].change)}</li>`).join('')}</ul>` : ''}</section>`;
   });
-  return `<section class="band briefing"><div class="head"><div><h1>Briefing operativo</h1><p>${esc(L.briefing.mode)} del ${rome(L.generated_at)} · dati al ${dIt(L.as_of)}. ${clock(L.briefing)} Il diario conserva la prima edizione serale di ciascun fixing.</p></div></div>${groups.join('')}</section>`;
+  return `<section class="band briefing"><div class="head"><div><h1>Briefing operativo</h1><p>${esc(L.briefing.mode)} del ${rome(L.generated_at)} · dati al ${dIt(L.as_of)}. ${clock(L.briefing)} Il diario conserva la prima edizione serale di ciascun fixing.</p></div><a class="btn" href="#idee">Registro idee →</a></div>${groups.join('')}</section>`;
 }
 function history(rows) {
   if (!rows.length) return '<p class="brief-meta">Il diario inizierà con la prima edizione confermata.</p>';

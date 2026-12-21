@@ -1,7 +1,8 @@
-import { watchLink, watchPage, researchPage, detail } from './watch.js?v=fase4a';
+import { watchPage, researchPage, detail } from './watch.js?v=desk1';
+import { bindDesk, coverageView, desk, editionStamp, watchState } from './desk.js?v=desk1';
 // Dashboard statica: legge i JSON prodotti dal job e non calcola nulla di nuovo, così ogni numero resta riconducibile agli input.
 import { esc, rome, dIt, fmtPair } from './format.js';
-import { briefingPage, pairBriefings, scenarioText } from './briefing.js?v=donnelly1';
+import { briefingPage, pairBriefings, scenarioText } from './briefing.js?v=desk1';
 import { SPECS, detectType, validate, templateCsv } from './importspec.js';
 
 const $ = s => document.querySelector(s);
@@ -21,41 +22,92 @@ async function get(path) {
 const state = { watchH: '5', watchGroup: '', watchCCY: '', sample:'all', ccy: '', h: '5', dir: '', div: false, ctx: false, sMode: '5', sWin: 60, sHi: '' };
 try { Object.assign(state, JSON.parse(localStorage.getItem('fxb-filters') || '{}')); } catch {}
 
-new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while (p = p.previousElementSibling) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document, { childList: true, subtree: true });
+const selectedPairs = {desk:'',amt:''};
+const more = $('#more');
+const theme = $('#theme');
+function themeLabel() {
+  const title = document.documentElement.dataset.theme === 'dark' ? 'Attiva tema chiaro' : 'Attiva tema scuro';
+  theme.title = title;
+  theme.setAttribute('aria-label',title);
+}
+themeLabel();
+theme.onclick = () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  try { localStorage.setItem('fxb-theme',root.dataset.theme); } catch {}
+  themeLabel();
+};
+document.addEventListener('click', e => {
+  if (!more.contains(e.target) || e.target.closest('a')) more.open=false;
+});
+document.addEventListener('keydown', e => {
+  if (e.key==='Escape' && more.open) { more.open=false; more.querySelector('summary').focus(); }
+});
+function mobileLabels(root) {
+  for (const table of root.querySelectorAll('table.stack')) {
+    const labels = [...table.rows[0].cells].map(th=>th.textContent);
+    for (const row of table.tBodies[0].rows) {
+      let i=0;
+      for (const td of row.cells) { td.dataset.l=td.colSpan===1?labels[i]||'':''; i+=td.colSpan; }
+    }
+  }
+}
 
+let resizeChart;
 let renderVersion = 0;
 async function route(keepPosition = false) {
   const version = ++renderVersion;
   const hash = location.hash.slice(1) || 'classifica';
   const pairRoute = /^([A-Z]{6})(?:\/(\d+))?$/.exec(hash);
-  const h = pairRoute ? pairRoute[1] : hash;
+  const h = pairRoute ? pairRoute[1] : ['classifica','amt','watchlist','ricerca','briefing','idee','fonti','banche','validazione','import'].includes(hash) ? hash : 'classifica';
   const nav = pairRoute ? (pairRoute[2] ? 'briefing' : 'classifica') : h;
-  document.querySelectorAll('#nav a').forEach(a => {
+  document.querySelectorAll('#nav a:not(.brand)').forEach(a => {
     if (a.getAttribute('href') === '#' + nav) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
+  const current = $('#nav a[aria-current]');
+  more.classList.toggle('current',more.contains(current));
+  more.open=false;
   const m = $('#main');
+  const section=keepPosition && $('#main [data-section][aria-pressed=true]')?.dataset.section;
+  const focusID=keepPosition ? document.activeElement?.id : null;
+  const openPanels=keepPosition ? [...m.querySelectorAll('details[id][open]')].map(el=>el.id) : [];
+  m.setAttribute('aria-busy','true');
   try {
     const L = await get('data/latest.json');
     let html;
     if (pairRoute) html = await viewPair(h, L, pairRoute[2]);
+    else if (h === 'amt') html = `<section class="band">${desk(L,true,selectedPairs.amt)}</section>`;
     else if (h === 'watchlist') html = watchPage(L,state.watchH,state.watchGroup,state.watchCCY);
-    else if (h === 'ricerca') html = researchPage(await get('data/research.json'),state.watchH,state.sample);
+    else if (h === 'ricerca') html = researchPage(await get('data/research.json'),state.watchH,state.sample,L);
     else if (h === 'briefing') html = briefingPage(L);
     else if (h === 'idee') html = await viewIdeas();
-    else if (h === 'fonti') html = await viewSources();
+    else if (h === 'fonti') html = await viewSources(L);
     else if (h === 'banche') html = await viewBanks();
     else if (h === 'validazione') html = await viewBacktest(L);
     else if (h === 'import') html = viewImport();
     else html = viewRanking(L);
     if (version !== renderVersion) return;
-    $('#stamp').innerHTML = `Dati al <b>${dIt(L.as_of)}</b> · ${L.intraday?"anteprima per il":"segnale"} ${rome(L.signal_instant)}<br><span style="opacity:.9">modello ${esc(L.model.version)} · aggiornato ${rome(L.generated_at)}</span>`;
+    $('#stamp').innerHTML = editionStamp(L);
+    $('#version').textContent = ' · ' + L.model.version + ' · Aggiornato ' + rome(L.generated_at);
+    document.title = (pairRoute ? fmtPair(h) : current?.textContent || 'Desk') + ' · Bias FX G10 | Easy Finance';
+    resizeChart?.disconnect();
+    m.dataset.page=pairRoute?'pair':h;
     $('#demo').hidden = !L.demo;
     m.innerHTML = html;
+    for (const id of openPanels) { const el=document.getElementById(id); if (el) el.open=true; }
+    mobileLabels(m);
     after(h, L);
+    if (section) m.querySelector(`[data-section="${section}"]`)?.click();
+    if (focusID) document.getElementById(focusID)?.focus({preventScroll:true});
     if (!keepPosition) scrollTo(0, 0);
   } catch (e) {
-    if (version === renderVersion) m.innerHTML = `<section class="band"><p class="empty">Dati non ancora disponibili (${esc(e.message)}).</p></section>`;
+    if (version === renderVersion) {
+      m.innerHTML = `<section class="band"><div class="empty" role="alert"><h1>Dati non disponibili</h1><p>${esc(e.message)}</p><button class="btn" id="retry">Riprova</button> <a class="btn" href="#classifica">Desk</a></div></section>`;
+      $('#retry').onclick=()=>route();
+    }
+  } finally {
+    if (version===renderVersion) m.removeAttribute('aria-busy');
   }
 }
 let checkingEdition = false;
@@ -86,17 +138,14 @@ function viewRanking(L) {
   let rows = L.rows.filter(r => (!state.ccy || r.base === state.ccy || r.quote === state.ccy) && (!state.dir || r.h[h].status === state.dir) && (!state.div || r.divergent));
   rows.sort((a, b) => Math.abs(b.h[h].z ?? -1) - Math.abs(a.h[h].z ?? -1));
   const cnt = st => L.rows.filter(r => r.h[h].status === st).length;
-  const tops = L.rows.filter(r => ['rialzista', 'ribassista'].includes(r.h[h].status)).sort((a, b) => Math.abs(b.h[h].z) - Math.abs(a.h[h].z)).slice(0, 3);
   const zb = z => { if (z == null) return '<span class="zbar"></span>'; const w = Math.min(50, Math.abs(z) / 2 * 50); return `<span class="zbar" title="z ${z}"><i class="${z >= 0 ? 'up' : 'dn'}" style="${z >= 0 ? 'left' : 'right'}:50%;width:${w}%"></i></span>`; };
   const ev = e => e ? `<b>${esc(e.ccy)}</b> ${esc(e.title)}<br><span class="mut small">${rome(e.time_utc)}${e.consensus ? ' · cons. ' + esc(e.consensus) : ' · consenso n.d.'}</span>` : '<span class="mut">nessuno in calendario</span>';
   return `<section class="band">
-  <div class="head"><div><h1>Bias di oggi</h1><p>Sono operative solo le coppie nel Quadro qui sotto: strategia con vantaggio storico, stelle e avvisi. La tabella delle 28 coppie, più in basso, è contesto e non va letta come segnale.</p></div>
-   <label class="hsel">Orizzonte<select id="f-h0">${H.map(x => `<option value="${x}"${String(x) === h ? ' selected' : ''}>${x} sedute</option>`).join('')}</select></label></div>
-  ${watchLink(L,h)}
-  ${+h===20?'<p class="wl-empty">Le 20 sedute sono di contesto. La selezione operativa segue le 5 sedute.</p>':quadro(L, h)}
-  <div id="changes"></div>
-  ${L.uor?.strength_path ? `<div class="blk" id="sbox"></div>` : ''}
-  <details class="ctx" id="ctx"${state.ctx ? ' open' : ''}><summary><b>Contesto: le 28 coppie</b> <span class="mut small">· lettura grezza di tassi, banche e flussi, non sono segnali operativi</span></summary>
+  ${desk(L,false,selectedPairs.desk)}
+  <details class="ctx" id="selection"><summary>Dettagli della selezione <span class="mut small">Strategie, storico e livelli al fixing</span></summary>${quadro(L,5)}</details>
+  <details class="ctx" id="updates"><summary>Novità dall’ultimo aggiornamento</summary><div id="changes"><p class="small mut">Nessun confronto disponibile.</p></div></details>
+  ${L.uor?.strength_path ? `<div class="surface strength" id="sbox"></div>` : ''}
+  <details class="ctx" id="ctx"${state.ctx ? ' open' : ''}><summary><b>Contesto · ${L.rows.length} coppie</b> <span class="mut small">Tassi, banche e flussi a 5 e 20 sedute</span></summary>
   <p class="mut small">Ordinate per intensità del repricing dei tassi attesi a ${h} sedute (z = variazione del differenziale divisa per la sua deviazione standard a ${L.model.volWindow} sedute; soglie ±${L.model.thresholds.bullish}). Seguire da sola la lettura dei tassi non ha dato vantaggio nel backtest: lo score indica l’edge storico del segnale tassi su ogni coppia.</p>
   <div class="sum"><div><b class="up">${cnt('rialzista')}</b><span>rialziste a ${h} sedute</span></div><div><b class="dn">${cnt('ribassista')}</b><span>ribassiste</span></div><div><b>${cnt('neutrale')}</b><span>neutrali</span></div><div><b>${cnt('dati_insufficienti')}</b><span>dati insufficienti</span></div></div>
   ${strengthPanel(L, h)}
@@ -137,7 +186,8 @@ async function viewIdeas() {
   const S = I.scorecard || {}, row = g => `<tr><td>${esc(g.k)}</td><td class="n">${g.n}</td><td class="n">${g.hit}%</td><td class="n">${R(g.avg_r)}</td><td class="n">${R(g.total_r)}</td><td class="n">${g.stops}</td></tr>`;
   const tbl = (title, gs) => gs?.length ? `<h3>${title}</h3><div class="scroll"><table><thead><tr><th></th><th class="n">Idee</th><th class="n">Positive</th><th class="n">Media</th><th class="n">Totale</th><th class="n">Stop</th></tr></thead><tbody>${gs.map(row).join('')}</tbody></table></div>` : '';
   return `<section class="band">
-   <div class="head"><div><h1>Idee</h1><p>Ogni coppia che diventa operativa nel Quadro apre un’idea con regole fisse: ingresso al fixing successivo, invalidazione a ${I.rules?.stopRange ?? 1.5} range medi, uscita a fine orizzonte o all’invalidazione, costi inclusi. Il registro la valuta da solo in R, anche se la griglia la ritira: è il track record reale, fuori campione, del generatore.</p></div></div>
+   <div class="head"><div><h1>Registro idee</h1><p>Simulazioni a partire dal primo fixing successivo alla selezione serale. Risultati netti in R, con costi stimati.</p></div><a class="btn" href="#ricerca">Confronta i metodi →</a></div>
+   <details class="wl-method"><summary>Regole del registro</summary><p>Invalidazione a ${I.rules?.stopRange ?? 1.5} range medi. Verifica ai fixing, con possibile superamento della soglia. Uscita a scadenza, invalidazione o inversione prevista dalle regole del modello. Il ritiro dalla griglia resta visibile.</p></details>
    <h2>Aperte (${I.open.length})</h2>
    ${I.open.length ? `<div class="ideas">${I.open.map(card).join('')}</div>` : '<p class="mut">Nessuna idea aperta.</p>'}
    <h2>Pagella</h2>
@@ -153,44 +203,64 @@ async function viewIdeas() {
 async function viewPair(p, L, focusH) {
   const c = await get(`data/pairs/${p}.json`), H = L.model.horizons;
   const list = (a, empty) => a?.length ? `<ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : `<p class="mut">${empty}</p>`;
-  const h0 = c.horizons[H[0]], h1 = c.horizons[H[1]];
-  const verdict = c.method ? H.map((h, k) => `${k ? 'b' : 'B'}ias macro ${LAB[c.horizons[h].status].toLowerCase()} a ${h} sedute`).join(', ') + '.' : 'Dati insufficienti: ' + esc(h0.reason || '') + '.';
+  const h0 = c.horizons[H[0]];
+  const verdict = c.method && h0.status!=='dati_insufficienti' ? H.map((h, k) => `${k ? 'b' : 'B'}ias macro ${LAB[c.horizons[h].status].toLowerCase()} a ${h} sedute`).join(', ') + '.' : 'Dati insufficienti: ' + esc(h0.reason || '') + '.';
   const ev = e => e.none ? `<li><b>${esc(e.ccy)}</b>: nessun evento ad alto o medio impatto in calendario.</li>` : `<li><b>${esc(e.ccy)} · ${esc(e.title)}</b>, ${rome(e.time_utc)}. ${e.consensus ? `Consenso ${esc(e.consensus)}, precedente ${esc(e.previous ?? 'n.d.')}.` : '<span class="st-warn">Consenso non disponibile.</span>'} ${c.briefings ? '' : `Rafforza la tesi: ${esc(e.strengthen)}.`}</li>`;
   const cot = Object.values(c.cot || {});
   return `<section class="band">
-  <p class="small"><a href="#classifica">← Bias di oggi</a></p>
-  <div class="ph"><h1>${fmtPair(p)}</h1>${H.map(h => `<span>${h}s ${chip(c.horizons[h].status)}</span>`).join('')}${c.divergent ? '<span class="flag">Orizzonti divergenti: leggi entrambe le motivazioni</span>' : ''}${c.method_label ? `<span class="chip ${c.method === 'proxy2y' ? 'px' : ''}">${esc(c.method_label)}</span>` : ''}</div>
+  <div class="breadcrumb"><a href="#classifica">← Desk</a><a href="#watchlist">Watchlist</a><a href="#amt">Trigger AMT</a></div>
+  <div class="ph"><h1>${fmtPair(p)}</h1>${H.map(h => `<span>Tassi ${h}s ${chip(c.horizons[h].status)}</span>`).join('')}${c.divergent ? '<span class="flag">Orizzonti divergenti: leggi entrambe le motivazioni</span>' : ''}${c.method_label ? `<span class="chip ${c.method === 'proxy2y' ? 'px' : ''}">${esc(c.method_label)}</span>` : ''}</div>
   ${c.quality ? `<p class="small">${H.map(h => { const q = c.quality[h]; return q?.dir ? `<span class="conv ${q.level}">${starsHtml(q)}&nbsp;${h} sedute: ${CONV[q.level]}</span> ` : ''; }).join('')}</p>${H.map(h => (c.quality[h]?.warnings || []).map(w => `<p class="warn">⚠ ${h} sedute · ${esc(w.t)}</p>`).join('')).join('')}` : ''}
   ${detail(c)}
+  <div class="pair-tabs" role="group" aria-label="Sezioni della scheda">
+    ${[['tesi','Tesi e briefing'],['banks','Banche'],['macro','Macro e COT'],['grid','Strategie e dati']].map(([key,title])=>`<button type="button" data-section="${key}" aria-controls="section-${key}" aria-pressed="${key==='tesi'}">${title}</button>`).join('')}
+  </div>
+  <div id="section-tesi" data-content="tesi">
   ${pairBriefings(c, L, focusH)}
   <p class="verdict"><span class="small mut">Lettura del motore tassi</span><br>${verdict}</p>
   <div class="g2"><div>
-   <div class="blk" style="margin-top:0;border:0;padding:0"><h2>Perché ${esc(c.base)} è favorito o sfavorito rispetto a ${esc(c.quote)}</h2>${list(c.why, 'Dati insufficienti per il differenziale.')}</div>
-   ${bankLayerBlock(c)}
-   ${bankBlock(c)}
+   <div class="blk"><h2>Differenziale ${esc(c.base)} e ${esc(c.quote)}</h2>${list(c.why, 'Dati insufficienti per il differenziale.')}</div>
    <div class="blk"><h2>Cosa è cambiato e cosa è già avvenuto</h2>${list(c.changed, 'Primo report per questa coppia o nessun movimento rilevante.')}</div>
    <div class="blk"><h2>Cambio e differenziale</h2><p class="mut small">Sopra il cambio ${fmtPair(p)} (fixing BCE), sotto il differenziale ${esc(c.base)}−${esc(c.quote)} in punti base. Stesse date.</p><div class="fig" id="fig"><div class="tip" id="tip"></div></div></div>
-   <div class="g2" style="gap:16px;margin-top:4px"><div class="blk"><h2>Sostegno al bias dei tassi</h2><div class="pros">${list(c.supports, 'Nessun elemento di contesto a favore.')}</div></div><div class="blk"><h2>Dubbi sul bias dei tassi</h2><div class="cons">${list(c.doubts, 'Nessun elemento di contesto contrario.')}</div></div></div>
-   ${c.context?.length ? `<div class="blk"><h2>Contesto</h2>${list(c.context)}</div>` : ''}
   </div><div>
    <div class="blk"><h2>Prossimi eventi</h2><ul>${c.events.map(ev).join('')}</ul>${c.weaken ? `<p class="small">Riesame del segnale tassi: ${esc(c.weaken)}.</p>` : ''}</div>
-   ${stratBlock(c, H)}
-   ${scenBlock(c, H)}
    <div class="blk"><h2>Cosa invalida il driver</h2>${list(c.invalid, 'Nessun bias direzionale: niente da invalidare.')}</div>
-   <div class="blk"><h2>Numeri del segnale</h2><div class="scroll"><table><thead><tr><th>Orizz.</th><th class="n">Diff. bp</th><th class="n">prima</th><th class="n">Δ bp</th><th class="n">dev. std.</th><th class="n">z</th><th class="n">Cambio</th></tr></thead><tbody>${H.map(h => { const x = c.horizons[h]; return `<tr><td>${h}s</td><td class="n">${sg(x.D, 1)}</td><td class="n">${sg(x.D_prev, 1)}</td><td class="n">${sg(x.delta, 1)}</td><td class="n">${x.sd ?? '–'}</td><td class="n">${sg(x.z, 2)}</td><td class="n">${sg(x.fx_move_pct, 2, '%')}</td></tr>`; }).join('')}</tbody></table></div><p class="mut small">Tassi osservati al ${dIt(c.rates_obs_date)} · metodo: ${esc(c.method_label || 'nessuno')}.</p></div>
+   ${c.context?.length ? `<div class="blk"><h2>Contesto</h2>${list(c.context)}</div>` : ''}
+   ${scenBlock(c, H)}
+    </div></div>
+   <div class="g2" style="gap:16px;margin-top:4px"><div class="blk"><h2>Sostegno al bias dei tassi</h2><div class="pros">${list(c.supports, 'Nessun elemento di contesto a favore.')}</div></div><div class="blk"><h2>Dubbi sul bias dei tassi</h2><div class="cons">${list(c.doubts, 'Nessun elemento di contesto contrario.')}</div></div></div>
+  </div>
+  <div id="section-banks" data-content="banks" hidden>
+    <div class="g2"><div>
+   ${bankLayerBlock(c)}
+   ${bankBlock(c)}
+  </div><div>
    ${(c.reer && Object.values(c.reer).some(Boolean)) || (c.bank_agreement && Object.values(c.bank_agreement).some(Boolean)) ? `<div class="blk"><h2>Valutazione e accordo tra banche</h2>${Object.entries(c.reer || {}).map(([k, x]) => x ? `<p><b>${esc(k)}</b>: cambio reale effettivo al <b>${x.pct}° percentile</b> della sua storia dal 2000 (BIS, dato di ${x.month})</p>` : '').join('')}${Object.entries(c.bank_agreement || {}).map(([k, a]) => a ? `<p>${['tattico', 'm1_3', 'm6_12'].map(h => agreementTxt(k, h, a[h])).filter(Boolean).map(esc).join('<br>')}</p>` : '').join('')}<p class="small mut">Solo contesto. Il percentile dice se la valuta è cara (alto) o a buon mercato (basso) rispetto a sé stessa; l’accordo conta l’ultima view di ogni banca, non i report. Il loro peso nel bias si decide dopo averlo misurato.</p></div>` : ''}
    ${c.cb_tone && Object.values(c.cb_tone).some(Boolean) ? `<div class="blk"><h2>Banche centrali: tono</h2>${Object.entries(c.cb_tone).filter(([, t]) => t).map(([k, t]) => `<p><b>${esc(t.cb)}</b> · ${esc(t.doc)} del ${dIt(t.date)} · tono <b class="${t.tone > 0 ? 'up' : t.tone < 0 ? 'dn' : ''}">${sg(t.tone, 0)}</b>${t.change ? ` (<b>${t.change > 0 ? 'più falco' : 'più colomba'}</b> di ${Math.abs(t.change)})` : t.change === 0 ? ' (invariato)' : ''}${t.decision_bp != null ? ` · decisione ${sg(t.decision_bp, 0)} pb` : ''}<br>${esc(t.sintesi)}${t.evidenza ? `<br><span class="small mut">Nel testo: ${esc(t.evidenza)}</span>` : ''} <a class="small" href="${esc(t.source)}" target="_blank" rel="noopener">fonte</a></p>`).join('')}<p class="small mut">Tono da −2 (molto colomba) a +2 (molto falco), letto dal documento ufficiale con una scala fissa. Il cambio rispetto al documento precedente pesa più del livello.</p></div>` : ''}
+    </div></div>
+  </div>
+  <div id="section-macro" data-content="macro" hidden>
+    <div class="g2"><div>
    ${c.surprise && Object.values(c.surprise).some(Boolean) ? `<div class="blk"><h2>Sorprese macro (ultimi 90 giorni)</h2>${Object.entries(c.surprise).map(([k, x]) => x ? `<p><b>${esc(k)}</b>: indice <b class="${x.value > 0 ? 'up' : x.value < 0 ? 'dn' : ''}">${sg(x.value, 2)}</b> su ${x.n} dati${x.n_sigma_estimated ? ` · ${x.n_sigma_estimated} con σ ancora stimata` : ''}${x.n_sigma < x.n ? ` · ${x.n - x.n_sigma} solo come sopra/sotto attese` : ''}<br><span class="small mut">${x.items.map(i => `${esc(i.indicator)} ${i.score > 0 ? '+' : ''}${i.score}`).join(' · ')}</span></p>` : `<p><b>${esc(k)}</b>: nessun dato con effettivo e consenso</p>`).join('')}<p class="small mut">Positivo = dati migliori delle attese, in σ e pesati di più se recenti. Finché un indicatore ha poche uscite la σ parte da una stima per tipo di dato e si sostituisce con quella misurata dopo 12 uscite. Solo contesto: entrerà nelle stelle quando il registro avrà misurato se aiuta.</p></div>` : ''}
    ${c.tot && Object.values(c.tot).some(Boolean) ? `<div class="blk"><h2>Materie prime per valuta</h2><p>${Object.entries(c.tot).filter(([, x]) => x).map(([k, x]) => `<b>${esc(k)}</b>: ${sg(x.chg_pct, 1)}% in ${x.lookback} sedute${x.z != null ? ` (${sg(x.z, 1)}σ)` : ''} · ${Object.entries(x.weights).map(([n, w]) => `${({ oil: 'petrolio', metals: 'rame', gold: 'oro' })[n] || n} ${Math.round(w * 100)}%`).join(', ')}`).join('<br>')}</p><p class="small mut">Solo contesto: nel backtest 2016-2026 l’andamento delle materie prime non ha anticipato le valute, quindi non entra nelle stelle.</p></div>` : ''}
+   <div class="blk"><h2>Retail</h2>${c.retail ? `<dl class="kv"><dt>Long / short</dt><dd>${c.retail.long_pct}% / ${c.retail.short_pct}%</dd><dt>Fonte</dt><dd>${esc(c.retail.source)}</dd><dt>Orario</dt><dd>${rome(c.retail.time_utc)}${c.retail.time_note ? ` <span class="mut small">(${esc(c.retail.time_note)})</span>` : ''}</dd></dl><p class="mut small">Sbilanciamento letto come informazione sul campione del provider; la lettura contrarian si usa solo se migliora i risultati in <a href="#validazione">Validazione</a>.</p>` : '<p class="mut">Retail non disponibile: il bias dei tassi resta valido.</p>'}</div>
+  </div><div>
    ${c.cot_tff && Object.values(c.cot_tff).some(Boolean) ? `<div class="blk"><h2>COT TFF: hedge fund e asset manager</h2><div class="scroll"><table><thead><tr><th></th>${Object.keys(c.cot_tff).map(k => `<th class="n">${esc(k)}</th>`).join('')}</tr></thead><tbody>
     ${[['Hedge fund netti (% OI)', x => x ? sg(x.lev_pct_oi, 1) + '%' : '–'], ['Percentile 3 anni', x => x ? x.lev_percentile : '–'], ['Variazione 4 sett. (pt)', x => x?.lev_chg4w != null ? sg(x.lev_chg4w, 1) : '–'], ['Asset manager netti (% OI)', x => x ? sg(x.am_pct_oi, 1) + '%' : '–'], ['Percentile 3 anni', x => x ? x.am_percentile : '–'], ['Variazione 4 sett. (pt)', x => x?.am_chg4w != null ? sg(x.am_chg4w, 1) : '–']].map(([l, f]) => `<tr><td>${l}</td>${Object.values(c.cot_tff).map(x => `<td class="n">${f(x)}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div><p class="small mut">Report del ${dIt(Object.values(c.cot_tff).find(Boolean)?.report_date)}. Gli hedge fund sono il denaro veloce che si affolla; gli asset manager quello lento che sostiene i trend.</p></div>` : ''}
    <div class="blk"><h2>COT non-commercial</h2>${cot.filter(Boolean).length ? `<div class="scroll"><table><thead><tr><th></th>${cot.map(x => `<th class="n">${esc(x?.ccy || '')}</th>`).join('')}</tr></thead><tbody>${[['Long', 'long'], ['Short', 'short'], ['Netto', 'net'], ['Netto % OI', 'net_pct_oi'], ['Δ long', 'd_long'], ['Δ short', 'd_short'], ['Percentile', 'percentile']].map(([l, k]) => `<tr><td>${l}</td>${cot.map(x => `<td class="n">${x?.[k] == null ? '–' : typeof x[k] === 'number' ? x[k].toLocaleString('it-IT') : esc(x[k])}</td>`).join('')}</tr>`).join('')}<tr><td>Report</td>${cot.map(x => `<td class="n">${x ? dIt(x.report_date) : '–'}</td>`).join('')}</tr><tr><td>Pubblicato</td>${cot.map(x => `<td class="n small">${x ? rome(x.available_at) : '–'}</td>`).join('')}</tr></tbody></table></div>${cot.filter(x => x?.proxy).map(x => `<p class="small mut">${esc(x.ccy)}: ${esc(x.proxy)}.</p>`).join('')}` : '<p class="mut">COT non disponibile.</p>'}</div>
-   <div class="blk"><h2>Retail</h2>${c.retail ? `<dl class="kv"><dt>Long / short</dt><dd>${c.retail.long_pct}% / ${c.retail.short_pct}%</dd><dt>Fonte</dt><dd>${esc(c.retail.source)}</dd><dt>Orario</dt><dd>${rome(c.retail.time_utc)}${c.retail.time_note ? ` <span class="mut small">(${esc(c.retail.time_note)})</span>` : ''}</dd></dl><p class="mut small">Sbilanciamento letto come informazione sul campione del provider; la lettura contrarian si usa solo se migliora i risultati in <a href="#validazione">Validazione</a>.</p>` : '<p class="mut">Retail non disponibile: il bias dei tassi resta valido.</p>'}</div>
-   <div class="blk"><h2>Regime</h2>${c.regime ? `<table><thead><tr><th>Driver</th><th class="n">ρ ${c.regime.window}s</th><th class="n">1ª metà</th><th class="n">2ª metà</th><th>Stabile</th></tr></thead><tbody>${c.regime.drivers.map(d => `<tr><td>${esc(d.label)}</td><td class="n">${d.r ?? '–'}</td><td class="n">${d.r_first ?? '–'}</td><td class="n">${d.r_second ?? '–'}</td><td>${d.stable ? '<span class="st-ok">sì</span>' : 'no'}</td></tr>`).join('')}</tbody></table>` : '<p class="mut">Non calcolabile.</p>'}</div>
+    </div></div>
+  </div>
+  <div id="section-grid" data-content="grid" hidden>
+   ${stratBlock(c, H)}
+  <div class="g2"><div>
+   <div class="blk"><h2>Numeri del segnale</h2><div class="scroll"><table><thead><tr><th>Orizz.</th><th class="n">Diff. bp</th><th class="n">prima</th><th class="n">Δ bp</th><th class="n">dev. std.</th><th class="n">z</th><th class="n">Cambio</th></tr></thead><tbody>${H.map(h => { const x = c.horizons[h]; return `<tr><td>${h}s</td><td class="n">${sg(x.D, 1)}</td><td class="n">${sg(x.D_prev, 1)}</td><td class="n">${sg(x.delta, 1)}</td><td class="n">${x.sd ?? '–'}</td><td class="n">${sg(x.z, 2)}</td><td class="n">${sg(x.fx_move_pct, 2, '%')}</td></tr>`; }).join('')}</tbody></table></div><p class="mut small">Tassi osservati al ${dIt(c.rates_obs_date)} · metodo: ${esc(c.method_label || 'nessuno')}.</p></div>
+   <div class="blk"><h2>Regime</h2>${c.regime ? `<div class="scroll"><table><thead><tr><th>Driver</th><th class="n">ρ ${c.regime.window}s</th><th class="n">1ª metà</th><th class="n">2ª metà</th><th>Stabile</th></tr></thead><tbody>${c.regime.drivers.map(d => `<tr><td>${esc(d.label)}</td><td class="n">${d.r ?? '–'}</td><td class="n">${d.r_first ?? '–'}</td><td class="n">${d.r_second ?? '–'}</td><td>${d.stable ? '<span class="st-ok">sì</span>' : 'no'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Non calcolabile.</p>'}</div>
+  </div><div>
    ${uorBlock(c, H)}
    ${c.missing?.length ? `<div class="blk"><h2>Informazioni non disponibili</h2>${list(c.missing)}</div>` : ''}
-  </div></div></section>`;
+    </div></div>
+  </div></section>`;
 }
 const HL = { tattico: 'Tattico', m1_3: '1–3 mesi', m6_12: '6–12 mesi' };
 const bchip = b => !b || b.label === 'dati_insufficienti' ? '<span class="mut small">–</span>' : `<span class="chip ${CLS[b.label]}" title="${esc(b.basis || '')}">${LAB[b.label]} ${sg(b.score, 1)}</span>`;
@@ -211,8 +281,19 @@ function bankLayerBlock(c) {
 async function viewBanks() {
   let B; try { B = await get('data/banks.json'); } catch { return `<section class="band"><p class="empty">View delle banche non ancora disponibili.</p></section>`; }
   const C = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD'], Hs = B.horizons || ['tattico', 'm1_3', 'm6_12'];
-  const cell = x => { if (!x?.n) return '<td class="mut small">–</td>'; const cls = x.mean >= 0.75 ? 'up' : x.mean <= -0.75 ? 'dn' : ''; return `<td><span class="chip ${cls}">${sg(x.mean, 1)}</span> <span class="small mut">${x.n} ${x.n === 1 ? 'banca' : 'banche'}</span><br><span class="small">${x.items.map(i => `<span title="${esc(i.note || '')}">${esc(i.bank)} ${vtxt(i.v)}${i.prev != null && i.prev !== i.v ? ` <span class="st-warn">(era ${vtxt(i.prev)})</span>` : ''}</span>`).join(' · ')}</span></td>`; };
-  return `<section class="band"><div class="head"><div><h1>Consenso delle banche</h1><p>View per valuta da −2 (bearish) a +2 (bullish), per orizzonte, dall'ultimo report di ciascuna banca ancora valido. Passa il mouse su una banca per leggere la sua nota; "era" indica una view cambiata rispetto al report precedente.</p></div></div>
+  let count=0;
+  const cell = x => {
+    if (!x?.n) return '<td class="mut small">–</td>';
+    const cls = x.mean >= 0.75 ? 'up' : x.mean <= -0.75 ? 'dn' : '';
+    const id='bank-note-'+count++;
+    const names=x.items.map(i=>{
+      const label=`${esc(i.bank)} ${vtxt(i.v)}${i.prev!=null && i.prev!==i.v ? ` <span class="st-warn">(era ${vtxt(i.prev)})</span>` : ''}`;
+      return i.note ? `<button type="button" class="bank-toggle" data-note="${esc(i.note)}" aria-controls="${id}" aria-expanded="false">${label}</button>` : `<span>${label}</span>`;
+    });
+    return `<td><span class="chip ${cls}">${sg(x.mean, 1)}</span> <span class="small mut">${x.n} ${x.n === 1 ? 'banca' : 'banche'}</span>
+      <div class="bank-opinions">${names.join('')}<p id="${id}" hidden></p></div></td>`;
+  };
+  return `<section class="band"><div class="head"><div><h1>Consenso delle banche</h1><p>Le valutazioni vanno da −2 (ribassista) a +2 (rialzista) e derivano dall’ultimo report valido per banca e orizzonte. Seleziona un nome sottolineato per leggere la nota. “Era” indica la valutazione precedente.</p></div></div>
   <div class="scroll"><table class="stack"><thead><tr><th>Valuta</th>${Hs.map(h => `<th>${HL[h]}</th>`).join('')}</tr></thead><tbody>${C.map(c => `<tr><td><b>${c}</b></td>${Hs.map(h => cell(B.currencies[c]?.[h])).join('')}</tr>`).join('')}</tbody></table></div>
   <h2 style="font-size:22px;margin:24px 0 8px">Ultimo report per banca</h2>
   <div class="scroll"><table class="stack"><thead><tr><th>Banca</th><th>Report</th><th>Data</th><th>Sintesi</th><th class="n">Report in archivio</th></tr></thead><tbody>${(B.banks || []).map(b => `<tr><td><b>${esc(b.bank)}</b></td><td>${esc(b.title)}</td><td>${dIt(b.last_date)}</td><td class="small">${esc(b.summary)}</td><td class="n">${b.reports}</td></tr>`).join('')}</tbody></table></div>
@@ -234,7 +315,7 @@ async function renderChanges() {
   const box = $('#changes'); if (!box) return;
   let C; try { C = await get('data/changes.json'); } catch { return; }
   const LABX = s => LAB[s] || s;
-  box.innerHTML = `<div class="blk" style="margin:0 0 18px;border:1px solid var(--line);border-radius:12px;padding:14px 16px"><h2>Novità dall'ultimo aggiornamento</h2>
+  box.innerHTML = `<div class="changes">
    <p class="small mut" style="margin:0 0 8px">Da ${rome(C.from.generated_at)} (dati al ${dIt(C.from.as_of)}) a ${rome(C.to.generated_at)} (dati al ${dIt(C.to.as_of)}).${C.to.run ? ` <a href="${esc(C.to.run.url)}" target="_blank" rel="noopener">Run</a>` : ''}</p>
    <ul>${C.status_changes.length ? C.status_changes.map(x => `<li><a href="#${x.pair}">${fmtPair(x.pair)}</a> ${x.h} sedute: ${LABX(x.from)} → <b>${LABX(x.to)}</b> (z ${sg(x.z_from, 2)} → ${sg(x.z_to, 2)})</li>`).join('') : '<li>Nessun cambio di bias.</li>'}
    ${C.big_moves.slice(0, 6).map(x => `<li><a href="#${x.pair}">${fmtPair(x.pair)}</a> ${x.h} sedute: z ${sg(x.z_from, 2)} → ${sg(x.z_to, 2)}, differenziale ${sg(x.D_from, 0)} → ${sg(x.D_to, 0)} bp</li>`).join('')}
@@ -245,12 +326,14 @@ async function renderChanges() {
 }
 function drawChart(c) {
   const box = $('#fig'); if (!box) return;
-  const ch = c.chart, n = ch.dates.length;
+  const ch = c.chart, n = ch?.dates?.length;
+  if (!n) { box.textContent='Storico non disponibile.'; return; }
   const draw = () => {
-    const W = box.clientWidth, Hh = box.clientHeight, padL = 10, padR = W < 520 ? 52 : 64, top = 12, gap = 26, bottom = 26;
+    if (!box.clientWidth || !box.isConnected) return;
+    const W = box.clientWidth, Hh = box.clientHeight, padL = 10, padR = 64, top = 12, gap = 26, bottom = 26;
     const h1 = (Hh - top - gap - bottom) * 0.58, h2 = (Hh - top - gap - bottom) * 0.42, y2top = top + h1 + gap;
     const x = i => padL + i / Math.max(1, n - 1) * (W - padL - padR);
-    const rng = a => { const v = a.filter(x => x != null); const mn = Math.min(...v), mx = Math.max(...v); const p = (mx - mn) * 0.06 || 1; return [mn - p, mx + p]; };
+    const rng = a => { const v = a.filter(Number.isFinite); if (!v.length) return [0,1]; const mn = Math.min(...v), mx = Math.max(...v); const p = (mx - mn) * 0.06 || 1; return [mn - p, mx + p]; };
     const [pa, pb] = rng(ch.price), [da, db] = rng(ch.D);
     const yP = v => top + (1 - (v - pa) / (pb - pa)) * h1, yD = v => y2top + (1 - (v - da) / (db - da)) * h2;
     const path = (a, y) => { let d = '', pen = false; a.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; }); return d; };
@@ -260,7 +343,8 @@ function drawChart(c) {
     const dec = Math.max(0, 4 - Math.floor(Math.log10(Math.abs(pb) || 1)));
     let s = `<svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Cambio e differenziale">`;
     for (const t of ticks(pa, pb)) s += `<line x1="${padL}" x2="${W - padR}" y1="${yP(t)}" y2="${yP(t)}" stroke="var(--line)"/><text x="${W - padR + 6}" y="${yP(t) + 4}" font-size="12" fill="var(--mut)">${t.toFixed(dec)}</text>`;
-    for (const t of ticks(da, db, 3)) s += `<line x1="${padL}" x2="${W - padR}" y1="${yD(t)}" y2="${yD(t)}" stroke="var(--line)"/><text x="${W - padR + 6}" y="${yD(t) + 4}" font-size="12" fill="var(--mut)">${Math.round(t)} bp</text>`;
+    if (!ch.D.some(Number.isFinite)) s+=`<text x="${padL}" y="${y2top+44}" font-size="12" fill="var(--mut)">Differenziale non disponibile</text>`;
+    else for (const t of ticks(da, db, 3)) s += `<line x1="${padL}" x2="${W - padR}" y1="${yD(t)}" y2="${yD(t)}" stroke="var(--line)"/><text x="${W - padR + 6}" y="${yD(t) + 4}" font-size="12" fill="var(--mut)">${Math.round(t)} bp</text>`;
     months.filter((_, k) => k % step === 0).forEach(i => { s += `<line x1="${x(i)}" x2="${x(i)}" y1="${top}" y2="${Hh - bottom}" stroke="var(--line)" stroke-dasharray="2 4"/><text x="${x(i) + 3}" y="${Hh - 8}" font-size="12" fill="var(--mut)">${new Date(ch.dates[i] + 'T12:00:00Z').toLocaleDateString('it-IT', { month: 'short', year: '2-digit' })}</text>`; });
     s += `<text x="${padL + 2}" y="${top + 12}" font-size="12" fill="var(--mut)">${fmtPair(c.pair)}</text><text x="${padL + 2}" y="${y2top + 12}" font-size="12" fill="var(--mut)">Differenziale ${c.base}−${c.quote}</text>`;
     s += `<path d="${path(ch.price, yP)}" fill="none" stroke="var(--ink)" stroke-width="1.6"/><path d="${path(ch.D, yD)}" fill="none" stroke="var(--or)" stroke-width="1.8"/>`;
@@ -270,14 +354,15 @@ function drawChart(c) {
     const move = e => { const r = svg.getBoundingClientRect(); const px = (e.touches?.[0]?.clientX ?? e.clientX) - r.left; const i = Math.max(0, Math.min(n - 1, Math.round((px - padL) / (W - padL - padR) * (n - 1)))); cx.setAttribute('x1', x(i)); cx.setAttribute('x2', x(i)); cx.setAttribute('visibility', 'visible'); tip.style.display = 'block'; tip.textContent = `${dIt(ch.dates[i])} · ${ch.price[i] ?? '–'} · ${ch.D[i] == null ? '–' : ch.D[i] + ' bp'}`; tip.style.left = Math.min(W - tip.offsetWidth - 6, Math.max(6, x(i) + 10)) + 'px'; tip.style.top = '8px'; };
     svg.addEventListener('mousemove', move); svg.addEventListener('touchmove', move, { passive: true }); svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; cx.setAttribute('visibility', 'hidden'); });
   };
-  draw(); const ro = new ResizeObserver(draw); ro.observe(box);
+  draw(); resizeChart = new ResizeObserver(draw); resizeChart.observe(box);
 }
 
 /* ---------- fonti ---------- */
-async function viewSources() {
+async function viewSources(L) {
   const H = await get('data/health.json');
   const st = s => ['ok', 'aggiornato', 'mensile', 'manuale', 'non usata (2 anni)'].includes(s) ? `<span class="st-ok">${esc(s)}</span>` : /errore|mancante/.test(s) ? `<span class="st-ko">${esc(s)}</span>` : `<span class="st-warn">${esc(s)}</span>`;
-  return `<section class="band"><div class="head"><div><h1>Fonti e dati</h1><p>Esito dell'ultimo download, stato di ogni serie e import CSV. Le serie obsolete (oltre 3 sedute di ritardo), mancanti o proxy sono segnalate: ogni numero della dashboard viene da qui.</p></div></div>
+  return `<section class="band"><div class="head"><div><h1>Fonti e dati</h1><p>Copertura delle coppie, stato delle serie e ultimo aggiornamento delle fonti.</p></div><a class="btn" href="#import">Import CSV ↗</a></div>
+  ${coverageView(L)}
   <h2 style="font-size:22px;margin:8px 0">Ultimo download · ${rome(H.generated_at)}${H.run ? ` · <a href="${esc(H.run.url)}" target="_blank" rel="noopener">run GitHub #${esc(H.run.id)}</a> (${esc(H.run.event)})` : ''}</h2>
   ${H.integrity ? `<p class="small">Controllo duplicati: osservazioni ${H.integrity.duplicate_obs}, COT ${H.integrity.duplicate_cot}, report ${H.integrity.duplicate_reports}, eventi ${H.integrity.duplicate_events}.</p>` : ''}
   <div class="scroll"><table class="stack"><thead><tr><th>Fonte</th><th>Esito</th><th class="n">Righe</th><th>Ultimo dato</th><th>Nota</th></tr></thead><tbody>${(H.sources || []).map(s => `<tr><td><b>${esc(s.source)}</b></td><td>${st(s.status)}</td><td class="n">${s.rows ?? '–'}</td><td>${esc(s.last ?? '–')}</td><td class="small">${esc(s.message || '')}${s.fallback ? ` <span class="mut">→ alternativa: ${esc(s.fallback)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
@@ -314,7 +399,7 @@ async function viewBacktest(L) {
   const sel = state.btPair || '';
   const det = B.detail.filter(d => !sel || d.pair === sel);
   const CS = await calibSection();
-  return `<section class="band"><div class="head"><div><h1>Validazione walk-forward</h1><p>Ogni segnale usa solo dati disponibili alla sua data; l'esito è il movimento del cambio dal primo fixing dopo il segnale a 5 e 20 sedute. Un segnale ogni h sedute, così gli esiti non si sovrappongono. Periodo ${dIt(B.period.from)} – ${dIt(B.period.to)}.</p></div></div>${CS}
+  return `<section class="band"><div class="head"><div><h1>Validazione walk-forward</h1><p>Ogni segnale usa solo dati disponibili alla sua data; l'esito è il movimento del cambio dal primo fixing dopo il segnale a 5 e 20 sedute. Un segnale ogni h sedute, così gli esiti non si sovrappongono. Periodo ${dIt(B.period.from)} – ${dIt(B.period.to)}.</p></div><a class="btn" href="#ricerca">Ricerca →</a></div>${CS?`<details class="ctx" id="calibration"><summary>Calibrazione storica e confronto annuale</summary>${CS}</details>`:""}
   <dl class="kv" style="margin-bottom:16px"><dt>Modello</dt><dd>${esc(B.model_version)}</dd><dt>Finestra volatilità</dt><dd>${L.model.volWindow} sedute (minimo ${L.model.minVolObs})</dd><dt>Soglie</dt><dd>z ≥ ${L.model.thresholds.bullish} rialzista, z ≤ ${L.model.thresholds.bearish} ribassista</dd><dt>Dove si cambiano</dt><dd><code>config/model.json</code> (aggiorna anche <code>version</code>)</dd></dl>
   <h2 style="font-size:22px;margin:8px 0">Tutte le coppie</h2>
   <div class="scroll"><table><thead><tr><th>Metodo</th><th>Orizz.</th><th>Variante</th><th class="n">Coppie</th><th class="n">Osservazioni</th><th class="n">Direzionali</th><th class="n">Direzione corretta</th><th class="n">Movimento medio a favore</th><th class="n">Neutrali</th></tr></thead><tbody>
@@ -332,11 +417,11 @@ async function viewBacktest(L) {
 /* ---------- import ---------- */
 function viewImport() {
   const t = state.imp || 'amt_levels', s = SPECS[t];
-  return `<section class="band"><div class="head"><div><h1>Import CSV</h1><p>Puoi integrare le fonti automatiche con curve OIS, effettivi macro, retail, livelli AMT e materie prime. Il file viene controllato qui; poi lo carichi nella cartella <code>data/imports/</code> del repository e il job lo acquisisce subito. <b>NZD:</b> la RBNZ blocca i download automatici, quindi scarica dal browser il file <a href="https://www.rbnz.govt.nz/statistics/series/exchange-and-interest-rates/wholesale-interest-rates" target="_blank" rel="noopener">B2 Daily close (hb2-daily-close.xlsx)</a> e caricalo così com’è in <code>data/imports</code>: il run ne ricava i titoli di Stato a 1 e 2 anni.</p></div></div>
+  return `<section class="band"><div class="head"><div><h1>Import CSV</h1><p>Controlla il file e scarica le righe valide prima di caricarlo sul repository.</p></div><a class="btn" href="#fonti">Fonti e dati →</a></div><details class="ctx" id="guide"><summary>Guida al caricamento e serie NZD</summary><p>Puoi integrare le fonti automatiche con curve OIS, effettivi macro, retail, livelli AMT e materie prime. Il file viene controllato qui; poi lo carichi nella cartella <code>data/imports/</code> del repository e il job lo acquisisce subito. <b>NZD:</b> la RBNZ blocca i download automatici, quindi scarica dal browser il file <a href="https://www.rbnz.govt.nz/statistics/series/exchange-and-interest-rates/wholesale-interest-rates" target="_blank" rel="noopener">B2 Daily close (hb2-daily-close.xlsx)</a> e caricalo così com’è in <code>data/imports</code>: il run ne ricava i titoli di Stato a 1 e 2 anni.</p></details>
   <div class="filters"><label>Tipo di dato<select id="imp-type">${Object.entries(SPECS).map(([k, v]) => `<option value="${k}"${k === t ? ' selected' : ''}>${esc(v.title)}</option>`).join('')}</select></label><a class="btn" id="tpl" href="templates/${t}.csv" download="${t}.csv">Scarica il modello</a></div>
   <p class="small mut">Colonne: <code>${s.cols.join(', ')}</code> · unità: ${esc(s.unit)} · orari in UTC (ISO, es. 2026-11-27T21:00:00Z).</p>
   ${t === 'amt_levels' ? `<div class="blk"><h2>Inserimento manuale livelli AMT</h2><div class="filters"><label>Coppia<input id="a-pair" placeholder="EURUSD" maxlength="7" style="width:8em"></label><label>Sessione<input id="a-ses" placeholder="settimanale 23-27/11"></label><label>VAH<input id="a-vah" inputmode="decimal" style="width:7em"></label><label>POC<input id="a-poc" inputmode="decimal" style="width:7em"></label><label>VAL<input id="a-val" inputmode="decimal" style="width:7em"></label><label>Fonte<input id="a-src" placeholder="MT5 volume profile"></label><button class="btn" id="a-add">Aggiungi riga</button></div></div>` : ''}
-  <label class="drop" style="margin-top:14px"><input type="file" id="imp-file" accept=".csv,text/csv" hidden><b>Scegli o trascina il CSV</b><br><span class="small mut">anteprima e controllo prima del caricamento</span></label>
+  <label class="drop" style="margin-top:14px"><input type="file" id="imp-file" accept=".csv,text/csv" class="visually-hidden"><b>Scegli o trascina il CSV</b><br><span class="small mut">anteprima e controllo prima del caricamento</span></label>
   <div id="imp-out" style="margin-top:14px"></div></section>`;
 }
 let impRows = [];
@@ -356,8 +441,24 @@ function csvToObjs(text) {
 
 /* ---------- eventi ---------- */
 function after(h, L) {
-  if (/^[A-Z]{6}$/.test(h)) get(`data/pairs/${h}.json`).then(drawChart);
+  if (/^[A-Z]{6}$/.test(h)) drawChart(cache[`data/pairs/${h}.json`]);
   if (h === 'classifica') renderChanges();
+  bindDesk(L,selectedPairs);
+  for (const button of document.querySelectorAll('.bank-toggle')) {
+    button.onclick=()=>{
+      const note=document.getElementById(button.getAttribute('aria-controls'));
+      const open=button.getAttribute('aria-expanded')!=='true';
+      for (const item of note.parentElement.querySelectorAll('button')) item.setAttribute('aria-expanded',String(open && item===button));
+      note.textContent=button.dataset.note;
+      note.hidden=!open;
+    };
+  }
+  for (const button of document.querySelectorAll('[data-section]')) {
+    button.onclick=()=>{
+      for (const tab of document.querySelectorAll('[data-section]')) tab.setAttribute('aria-pressed',String(tab===button));
+      for (const content of document.querySelectorAll('[data-content]')) content.hidden=content.dataset.content!==button.dataset.section;
+    };
+  }
   const save = () => { try { localStorage.setItem('fxb-filters', JSON.stringify({ ccy: state.ccy, h: state.h, dir: state.dir, div: state.div, ctx: state.ctx, sMode: state.sMode, sWin: state.sWin })); } catch {} };
   const on = (id, ev, f) => $(id)?.addEventListener(ev, f);
   on('#wl-h','change',e=>{state.watchH=e.target.value; state.sample='all'; route(true);});
@@ -365,20 +466,20 @@ function after(h, L) {
   on('#wl-ccy','change',e=>{state.watchCCY=e.target.value; route(true);});
   for (const el of document.querySelectorAll('button[data-group]')) el.onclick=()=>{
     state.watchGroup=el.dataset.group===state.watchGroup?'':el.dataset.group;
-    route(true);
+    route(true).then(()=>document.querySelector('button[data-group="'+el.dataset.group+'"]')?.focus({preventScroll:true}));
   };
-  on('#f-ccy', 'change', e => { state.ccy = e.target.value; save(); route(); });
-  on('#f-h', 'change', e => { state.h = e.target.value; save(); route(); });
-  on('#f-dir', 'change', e => { state.dir = e.target.value; save(); route(); });
-  on('#f-div', 'change', e => { state.div = e.target.checked; save(); route(); });
+  on('#f-ccy', 'change', e => { state.ccy = e.target.value; save(); route(true); });
+  on('#f-h', 'change', e => { state.h = e.target.value; save(); route(true); });
+  on('#f-dir', 'change', e => { state.dir = e.target.value; save(); route(true); });
+  on('#f-div', 'change', e => { state.div = e.target.checked; save(); route(true); });
   document.querySelectorAll('button.copy').forEach(b => b.addEventListener('click', () => { navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = 'Copiato'; }); }));
-  on('#f-h0', 'change', e => { state.h = e.target.value; save(); route(); });
+
   on('#ctx', 'toggle', e => { state.ctx = e.target.open; save(); });
   if ($('#sbox')) drawStrength(L, save);
-  on('#bt-pair', 'change', e => { state.btPair = e.target.value; route(); });
+  on('#bt-pair', 'change', e => { state.btPair = e.target.value; route(true); });
   document.querySelectorAll('tr[data-go]').forEach(tr => tr.addEventListener('click', e => { if (!e.target.closest('a')) location.hash = tr.dataset.go; }));
-  on('#imp-type', 'change', e => { state.imp = e.target.value; route(); });
-  on('#imp-file', 'change', async e => { const f = e.target.files[0]; if (!f) return; const { h: head, objs } = csvToObjs(await f.text()); const t = detectType(head); if (!t) { $('#imp-out').innerHTML = `<p class="err">Intestazioni non riconosciute. Usa il modello: ${esc(SPECS[state.imp || 'amt_levels'].cols.join(', '))}.</p>`; return; } state.imp = t; $('#imp-type').value = t; showImport(t, objs); });
+  on('#imp-type', 'change', e => { state.imp = e.target.value; impRows=[]; route(true); });
+  on('#imp-file', 'change', async e => { const f = e.target.files[0]; if (!f) return; const { h: head, objs } = csvToObjs(await f.text()); const t = detectType(head); if (!t) { $('#imp-out').innerHTML = `<p class="err">Intestazioni non riconosciute. Usa il modello: ${esc(SPECS[state.imp || 'amt_levels'].cols.join(', '))}.</p>`; return; } if (state.imp!==t) { state.imp=t; await route(true); } if ($('#imp-out')) showImport(t, objs); });
   on('#a-add', 'click', () => { const v = id => $(id).value.trim(); const row = { pair: v('#a-pair'), session: v('#a-ses'), vah: v('#a-vah'), val: v('#a-val'), poc: v('#a-poc'), source: v('#a-src') || 'inserimento manuale', updated_at_utc: new Date().toISOString().slice(0, 19) + 'Z' }; showImport('amt_levels', [...impRows, row]); });
   const drop = document.querySelector('.drop');
   if (drop) { drop.addEventListener('dragover', e => e.preventDefault()); drop.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { const dt = new DataTransfer(); dt.items.add(f); $('#imp-file').files = dt.files; $('#imp-file').dispatchEvent(new Event('change')); } }); }
@@ -438,7 +539,7 @@ function agreementTxt(ccy, h, a) {
 }
 
 /* ---------- forza delle valute nel tempo (grafico a linee) ---------- */
-const CCY_COL = { USD: '#2563eb', EUR: '#16a34a', GBP: '#9333ea', JPY: '#dc2626', CHF: '#db2777', CAD: '#ea580c', AUD: '#0891b2', NZD: '#ca8a04' };
+const CCY_COL = Object.fromEntries(CCY.map(c=>[c,'var(--'+c+')']));
 function drawStrength(L, save) {
   const box = $('#sbox'), P = L.uor.strength_path; if (!box || !P) return;
   const modes = [...Object.keys(P.roll).map(h => [h, `Forza a ${h} sedute`]), ['cum', 'Percorso cumulato']];
@@ -450,13 +551,13 @@ function drawStrength(L, save) {
       return [c, v];
     }));
     const all = Object.values(data).flat().filter(x => x != null), lo = Math.min(0, ...all), hi = Math.max(0, ...all), pad = (hi - lo) * 0.08 || 0.5;
-    const W = Math.max(320, Math.min(box.clientWidth || 900, 1100)), Hh = 320, l = 40, r = 78, t = 12, b = 26;
+    const W = Math.max(235, box.querySelector('.schart')?.clientWidth || box.clientWidth - 40), Hh = W < 500 ? 265 : 310, l = 37, r = 70, t = 12, b = 26;
     const x = i => l + (W - l - r) * (n > 1 ? i / (n - 1) : 0), y = v => t + (Hh - t - b) * (1 - (v - (lo - pad)) / ((hi + pad) - (lo - pad)));
-    const step = Math.max(1, Math.round(n / (W < 520 ? 4 : 8)));
+    const step = Math.max(1, Math.ceil((n-1) / Math.max(2,Math.floor((W-l-r)/68))));
     let s = `<svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Forza delle valute">`;
     for (const v of [lo, hi].filter(v => Math.abs(v) > (hi - lo) * 0.08)) s += `<line x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${l - 6}" y="${y(v) + 4}" font-size="11" text-anchor="end" fill="var(--mut)">${v.toFixed(1)}</text>`;
     s += `<line x1="${l}" x2="${W - r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--mut)" stroke-width="1"/><text x="${l - 6}" y="${y(0) + 4}" font-size="11" text-anchor="end" fill="var(--mut)">0</text>`;
-    dates.forEach((d, i) => { if (i % step === 0 || i === n - 1) s += `<text x="${x(i)}" y="${Hh - 8}" font-size="11" text-anchor="middle" fill="var(--mut)">${d.slice(8, 10)}/${d.slice(5, 7)}</text>`; });
+    dates.forEach((d, i) => { if ((i % step === 0 && n-1-i>=step*.65) || i === n - 1) s += `<text x="${x(i)}" y="${Hh - 8}" font-size="11" text-anchor="middle" fill="var(--mut)">${d.slice(8, 10)}/${d.slice(5, 7)}</text>`; });
     const ends = [];
     for (const [c, v] of Object.entries(data)) {
       const pts = v.map((val, i) => val == null ? null : `${x(i).toFixed(1)},${y(val).toFixed(1)}`).filter(Boolean); if (!pts.length) continue;
@@ -465,6 +566,7 @@ function drawStrength(L, save) {
       const lv = [...v].reverse().find(z => z != null); ends.push({ c, y: y(lv), v: lv, dim });
     }
     ends.sort((a, b) => a.y - b.y); for (let k = 1; k < ends.length; k++) if (ends[k].y - ends[k - 1].y < 12) ends[k].y = ends[k - 1].y + 12;
+    for (let k=ends.length-1;k>=0;k--) ends[k].y=Math.min(ends[k].y,(ends[k+1]?.y ?? Hh-b+12)-12);
     for (const e of ends) s += `<text x="${W - r + 6}" y="${e.y + 4}" font-size="11" font-weight="600" fill="${CCY_COL[e.c]}" opacity="${e.dim ? 0.3 : 1}" data-c="${e.c}" style="cursor:pointer">${e.c} ${e.v > 0 ? '+' : ''}${e.v.toFixed(1)}</text>`;
     s += `<line id="sx" x1="0" x2="0" y1="${t}" y2="${Hh - b}" stroke="var(--mut)" visibility="hidden"/></svg>`;
     box.innerHTML = `<h2>Forza delle valute</h2>
@@ -476,24 +578,26 @@ function drawStrength(L, save) {
     box.querySelectorAll('[data-w]').forEach(bt => bt.onclick = () => { state.sWin = +bt.dataset.w; save(); render(); });
     box.querySelectorAll('text[data-c]').forEach(tx => tx.onclick = () => { state.sHi = state.sHi === tx.dataset.c ? '' : tx.dataset.c; render(); });
     const svg = box.querySelector('svg'), tip = box.querySelector('.stip'), sx = svg.querySelector('#sx');
-    svg.addEventListener('mousemove', ev => {
+    svg.addEventListener('pointermove', ev => {
       const rc = svg.getBoundingClientRect(), px = (ev.clientX - rc.left) * W / rc.width, i = Math.max(0, Math.min(n - 1, Math.round((px - l) / ((W - l - r) / Math.max(1, n - 1)))));
       sx.setAttribute('x1', x(i)); sx.setAttribute('x2', x(i)); sx.setAttribute('visibility', 'visible');
       const rows = Object.entries(data).map(([c, v]) => [c, v[i]]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]);
       tip.innerHTML = `<b>${dIt(dates[i])}</b><br>${rows.map(([c, v]) => `<span style="color:${CCY_COL[c]}">■</span> ${c} ${v > 0 ? '+' : ''}${v.toFixed(2)}`).join('<br>')}`;
       tip.hidden = false; tip.style.left = Math.min(rc.width - 150, (ev.clientX - rc.left) + 12) + 'px';
     });
-    svg.addEventListener('mouseleave', () => { sx.setAttribute('visibility', 'hidden'); tip.hidden = true; });
+    svg.addEventListener('pointerleave', () => { sx.setAttribute('visibility', 'hidden'); tip.hidden = true; });
   };
   render();
+  let width = box.clientWidth;
+  resizeChart = new ResizeObserver(()=>{ if (width!==box.clientWidth) { width=box.clientWidth; render(); } });
+  resizeChart.observe(box);
 }
 
 /* ---------- quadro dei bias: lettura in pochi secondi ---------- */
 const CONV = { alta: 'convinzione alta', media: 'convinzione media', bassa: 'convinzione bassa' };
 const starsHtml = q => `<span class="stars" aria-label="${q.stars ?? 0} stelle su 5">${'★'.repeat(q.stars ?? 0)}<span class="off">${'★'.repeat(4 - (q.stars ?? 0))}</span><span class="you" title="La quinta stella è tua">☆</span></span>`;
 function quadro(L, h) {
-  const noData = r => r.h[h].status === 'dati_insufficienti';
-  const rows = L.rows.filter(r => r.quality?.[h]?.dir), none = L.rows.filter(r => !r.quality?.[h]?.dir && !noData(r)), na = L.rows.filter(r => !r.quality?.[h]?.dir && noData(r));
+  const rows = L.rows.filter(r => watchState(r,h)==='active' && r.quality?.[h]?.dir);
   rows.sort((a, b) => b.quality[h].points - a.quality[h].points || Math.abs(b.h[h].z) - Math.abs(a.h[h].z));
   const card = r => {
     const q = r.quality[h], up = q.dir > 0, brief = r.briefings?.[h], lv = brief ? brief.levels : r.levels, ev = (r.scenarios || [])[0];
@@ -513,7 +617,7 @@ function quadro(L, h) {
   return `<h2>Quadro a ${h} sedute</h2>
   <p class="qlegend">La griglia confronta tassi (a breve a 1 anno o a 2 anni), flussi, ritorno alla media, shock dei tassi, dislocazione dai driver e COT. Per ogni coppia mostra la strategia ammessa con lo score più alto nel regime attuale. L’edge include spread e swap stimati. La selezione richiede almeno 30 segnali e un edge positivo sia nel regime aggregato sia nel campione aggregato dal 2021. Le stelle riassumono fondamentali, prezzo e cross-asset, posizionamento ed edge storico. Un evento chiave riduce il punteggio. Il modello assegna fino a quattro stelle. La quinta è riservata alla tua lettura del grafico.${L.intraday ? ' <b>Aggiornamento intraday dopo il fixing BCE con i tassi della sera precedente.</b>' : ''}</p>
   ${rows.length ? `<div class="qd">${rows.map(card).join('')}</div>` : '<p class="qnone">Nessuna coppia con un bias direzionale su questo orizzonte.</p>'}
-  <p class="qnone"><b>Non operative</b> (nessuna strategia con edge nel regime attuale): ${none.map(r => `<a href="#${r.pair}">${fmtPair(r.pair)}</a>`).join(', ') || 'nessuna'}${na.length ? ` · <b>dati insufficienti:</b> ${na.map(r => fmtPair(r.pair)).join(', ')}` : ''}</p>`;
+  <a class="detail-link" href="#watchlist">Tutti i motivi di esclusione →</a>`;
 }
 
 function scenBlock(c, H) {
