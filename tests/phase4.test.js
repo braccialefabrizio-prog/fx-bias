@@ -8,7 +8,7 @@ import { signalInstant,addDays } from '../src/util.js';
 import { updateIdeas } from '../src/ideas.js';
 import { selectStrategies } from '../src/decide.js';
 import { sampleIndex, posterior, compareModels } from '../src/bayes.js';
-import { collectAMT, priorSession, volumeProfile, readAuction } from '../src/amt.js';
+import { collectAMT, priorSession, volumeProfile, readAuction, findBalance, sessionKey, sessionStart, sessionsFromBars } from '../src/amt.js';
 import { classify, macroRegime } from '../src/watch.js';
 import { observe, metrics, experimentReport } from '../src/observations.js';
 import { snbDailyCsv } from '../src/sovereign-yields.js';
@@ -207,4 +207,25 @@ test('Due versioni allo stesso istante non duplicano i segnali al rilancio',()=>
     fs.writeFileSync(join(dir,'2026-12.jsonl'),rows.map(r=>JSON.stringify(r)).join('\n'));
     assert.deepEqual(lastSignals(dir),rows.slice(1));
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('sedute di New York con ora legale e ricerca dell\'equilibrio',()=>{
+  assert.equal(new Date(sessionStart('2026-12-22')).toISOString(),'2026-12-21T22:00:00.000Z');
+  assert.equal(new Date(sessionStart('2026-07-15')).toISOString(),'2026-07-14T21:00:00.000Z');
+  assert.equal(sessionKey(Date.parse('2026-12-21T21:45:00Z')),'2026-12-21'); assert.equal(sessionKey(Date.parse('2026-12-21T22:00:00Z')),'2026-12-22');
+  const D=(key,o,h,l,c)=>({key,o,h,l,c,from:Date.parse(key+'T00:00Z'),to:Date.parse(key+'T23:59Z')});
+  // trend al ribasso, poi una seduta che scende e chiude dentro la zona successiva, poi 5 sedute di rotazione
+  const days=[D('2026-12-14',175,175.4,174.6,174.8),D('2026-12-15',174.8,174.9,174.1,174.2),D('2026-12-16',174.2,174.3,172.7,173.1),
+    D('2026-12-17',173.1,173.5,172.6,173.2),D('2026-12-18',173.2,173.4,172.5,172.8),D('2026-12-21',172.8,173.3,172.1,173.0),D('2026-12-22',173.0,173.2,172.6,172.7)];
+  const b=findBalance(days,cfg.amt.balance);
+  assert.equal(b.from,'2026-12-16'); assert.equal(b.sessions,5); assert.ok(b.balance);
+  assert.ok(b.origin,'la discesa del 16 chiude dentro la zona: è l\'avvio dell\'equilibrio');
+  // trend lento: sedute che si sovrappongono ma spostano la zona ogni giorno
+  const slow=[0,1,2,3,4,5].map(i=>D('2026-12-'+String(14+i).padStart(2,'0'),170+0.5*i,170.6+0.5*i,169.9+0.5*i,170.5+0.5*i));
+  assert.equal(findBalance(slow,cfg.amt.balance).balance,false,'un trend lento non è un equilibrio');
+  const t=findBalance([D('2026-12-21',170,171,169.9,170.9),D('2026-12-22',171,172.2,170.9,172.1)],cfg.amt.balance);
+  assert.equal(t.sessions,1); assert.equal(t.balance,false,'in trend non c\'è equilibrio: resta l\'ultima seduta');
+  const raw=[]; for (let i=0;i<96*3;i++) raw.push({t:Date.parse('2026-12-17T22:00Z')+900000*i,open:1.1,close:1.1,low:1.099,high:1.101,volume:10});
+  const S=sessionsFromBars(raw.filter(b=>![6].includes(new Date(b.t).getUTCDay()) && !(new Date(b.t).getUTCDay()===0 && new Date(b.t).getUTCHours()<22)),sessionStart('2026-12-21'));
+  assert.deepEqual(S.map(s=>s.key),['2026-12-18'],'il fine settimana non forma sedute, il lunedì è la seduta in corso');
 });

@@ -4,6 +4,7 @@ import { bindDesk, coverageView, desk, editionStamp, watchState } from './desk.j
 import { esc, rome, dIt, fmtPair } from './format.js';
 import { briefingPage, pairBriefings, scenarioText } from './briefing.js?v=desk1';
 import { SPECS, detectType, validate, templateCsv } from './importspec.js';
+import { profilesPage, bindProfiles } from './profiles.js?v=prof1';
 
 const $ = s => document.querySelector(s);
 const sg = (v, d = 1, u = '') => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + u;
@@ -59,7 +60,7 @@ async function route(keepPosition = false) {
   const version = ++renderVersion;
   const hash = location.hash.slice(1) || 'classifica';
   const pairRoute = /^([A-Z]{6})(?:\/(\d+))?$/.exec(hash);
-  const h = pairRoute ? pairRoute[1] : ['classifica','amt','watchlist','ricerca','briefing','idee','fonti','banche','validazione','import'].includes(hash) ? hash : 'classifica';
+  const h = pairRoute ? pairRoute[1] : ['classifica','amt','profili','watchlist','ricerca','briefing','idee','fonti','banche','validazione','import'].includes(hash) ? hash : 'classifica';
   const nav = pairRoute ? (pairRoute[2] ? 'briefing' : 'classifica') : h;
   document.querySelectorAll('#nav a:not(.brand)').forEach(a => {
     if (a.getAttribute('href') === '#' + nav) a.setAttribute('aria-current', 'page');
@@ -78,6 +79,7 @@ async function route(keepPosition = false) {
     let html;
     if (pairRoute) html = await viewPair(h, L, pairRoute[2]);
     else if (h === 'amt') html = `<section class="band">${desk(L,true,selectedPairs.amt)}</section>`;
+    else if (h === 'profili') html = profilesPage(await get('data/profiles.json').catch(() => null));
     else if (h === 'watchlist') html = watchPage(L,state.watchH,state.watchGroup,state.watchCCY);
     else if (h === 'ricerca') html = researchPage(await get('data/research.json'),state.watchH,state.sample,L);
     else if (h === 'briefing') html = briefingPage(L);
@@ -443,6 +445,7 @@ function csvToObjs(text) {
 function after(h, L) {
   if (/^[A-Z]{6}$/.test(h)) drawChart(cache[`data/pairs/${h}.json`]);
   if (h === 'classifica') renderChanges();
+  if (h === 'profili') bindProfiles(cache['data/profiles.json']);
   bindDesk(L,selectedPairs);
   for (const button of document.querySelectorAll('.bank-toggle')) {
     button.onclick=()=>{

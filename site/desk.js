@@ -84,7 +84,7 @@ function compactState(auction) {
   const t=auction?.read;
   if (!t) return 'AMT n.d.';
   if (t.dir) return t.dir>0?'Da VAL ↗':'Da VAH ↘';
-  return ({'Nel valore, nessun trigger':'Nel valore','Sotto la VAL':'Sotto VAL','Sopra la VAH':'Sopra VAH',
+  return ({'Nel valore, nessun trigger':'Nel valore','Sotto la VAL':'Sotto VAL','Sopra la VAH':'Sopra VAH','Accettazione sopra la VAH':'Accettato sopra','Accettazione sotto la VAL':'Accettato sotto',
     'Attesa conferma del rientro':'In attesa','Barre recenti insufficienti':'Barre n.d.'})[t.state] || (auction.manual?'Manuale':'AMT n.d.');
 }
 
@@ -140,6 +140,7 @@ export function profileView(auction,quote) {
   const side=g.diff<0?'sotto':'sopra', prep=g.ref==='POC'?'il':'la';
   const dist=g.price==null?'Nessun prezzo M15':Math.abs(g.diff)<0.05?'Sul livello '+g.ref:`${number(Math.abs(g.diff))} pip ${side} ${prep} ${g.ref}`;
   const session=/^\d{4}-\d\d-\d\d$/.test(p.session)?dIt(p.session):esc(p.session || 'n.d.');
+  const span=p.sessions>1&&p.from?`Equilibrio dal ${dIt(p.from)} al ${session} (${p.sessions} sedute NY)`:p.balance===false?`Nessun equilibrio · seduta ${session}`:`Profilo ${session}`;
   const source=auction.manual ? 'Manuale · '+esc(p.source || 'CSV') : 'Dukascopy · volume bid stimato';
   return `<div class="profile">
     <div class="profile-top"><b>Area di valore</b><span>${read.bar_end?'Ultima M15 · '+rome(read.bar_end):'Livelli del profilo'}</span></div>
@@ -150,7 +151,7 @@ export function profileView(auction,quote) {
       ${g.price==null?'':`<span class="mark" style="left:${g.price}%"></span>`}</div>
     </div>
     <div class="quote-line">${g.price!=null?`<b>${number(read.price,d)}</b>`:''}<span>${dist}</span></div>
-    <div class="profile-source">Profilo ${session} · ${source}</div>
+    <div class="profile-source">${span} · ${source}</div>
   </div>`;
 }
 

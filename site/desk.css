@@ -154,3 +154,14 @@
   .hist-row b {font-size:20px}
   .hist-row {gap:9px;padding:10px}
 }
+
+/* pagina Profili */
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr));gap:var(--space);margin-top:12px}
+.pcard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.pcard header{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.pcard header a{color:var(--ink);text-decoration:none;font-size:1.1rem}
+.plive .px{font-size:1.15rem;font-variant-numeric:tabular-nums}
+.pchart{position:relative;height:360px}
+.pchart .phist{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
+.plev{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0 4px;font-variant-numeric:tabular-nums}
+.tdbox{padding:8px 0}.tdrow{display:flex;gap:8px;flex-wrap:wrap}.tdrow input{flex:1;min-width:220px;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink)}

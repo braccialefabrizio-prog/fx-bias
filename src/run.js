@@ -156,14 +156,22 @@ export async function main() {
   if (finalize && !sameDay && R.signals.some(x => x.method)) fs.appendFileSync(path.join(sigDir, R.asOf.slice(0, 7) + '.jsonl'), R.signals.map(s => JSON.stringify(s)).join('\n') + '\n');
   const cutoff = now < R.signalInstant ? now : R.signalInstant;
   const file = path.join(DATA(), 'amt-auto.json');
-  let auctions = readJson(file, {});
+  let auctions = readJson(file, {}), charts = null;
   if (cfg.amt.enabled && hasFixing && (closeWindow || (!Object.values(auctions).some(a=>a.day===R.asOf) && delay < 4*864e5)) && !args.has('--offline')) {
     const feed = await collectAMT(R.cards,R.asOf,cutoff,cfg.amt);
     health.sources.push(feed.health);
+    charts = Object.fromEntries(Object.entries(feed.results).map(([k, v]) => [k, v.chart]).filter(([, v]) => v));
     auctions = { ...auctions, ...feed.results };
     if (feed.health.rows) writeJson(file,auctions);
   }
   const coverage = enrichWatch(R,S,cfg,BT.signals,auctions,cutoff);
+  // grafici dei profili per le coppie qualificate (operative, in osservazione o in dislocazione) a 5 sedute
+  if (charts) {
+    const sel = R.cards.filter(c => ['active','watch','dislocation'].includes(c.watch?.[5]?.group) && charts[c.pair]);
+    writeJson(path.join(OUT,'profiles.json'), { generated_at: now, as_of: R.asOf, pairs: sel.map(c => ({ pair: c.pair, base: c.base, quote: c.quote,
+      group: c.watch[5].group, dir: c.watch[5].dir, reason: c.watch[5].reason, method: c.watch[5].method, stars: c.quality?.[5]?.stars ?? null,
+      profile: c.auction?.profile || null, read: c.auction?.read || null, chart: charts[c.pair] })) });
+  }
   const expPath = path.join(DATA(), 'research-ledger.json');
   let study = readJson(expPath, { trades:[] });
   if (finalize && (!study.through || study.through < R.asOf)) {
