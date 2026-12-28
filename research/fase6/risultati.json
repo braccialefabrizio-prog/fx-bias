@@ -1,0 +1,233 @@
+{
+  "signalFrom": "2024-01-02",
+  "signalUntil": "2026-12-16",
+  "lastFixing": "2026-12-24",
+  "nights": 757,
+  "pairs": 20,
+  "opportunities": 474,
+  "covered": 473,
+  "coverage": 0.9978903,
+  "entered": 108,
+  "missing": {
+    "gap": 1
+  },
+  "originalFingerprint": "fe53932046d5e8148dcb0dd6c522fffbe12d8674d27927d1fc67d64389f03d4f",
+  "archive": {
+    "source": "Dukascopy M15 bid",
+    "bars": 558520,
+    "chunks": 134,
+    "digest": "d0fe04cd9af3d0f6889bd26dc43968b6e811972bb8cbec90df48fe20ed4c3218"
+  },
+  "controlBp": {
+    "n": 474,
+    "median": 1.53860364,
+    "p95": 5.25147411,
+    "max": 12.04853986
+  },
+  "stats": {
+    "grid": {
+      "n": 473,
+      "totalR": 12.11,
+      "meanR": 0.02560254,
+      "winPct": 53.2769556,
+      "perOpportunity": 0.02560254,
+      "doubleCostsR": -2.74,
+      "exits": {
+        "scadenza": 316,
+        "invertita": 98,
+        "stop": 59
+      }
+    },
+    "selection": {
+      "n": 108,
+      "totalR": 6.39,
+      "meanR": 0.05916667,
+      "winPct": 61.11111111,
+      "perOpportunity": 0.01350951,
+      "doubleCostsR": 2.66,
+      "exits": {
+        "scadenza": 75,
+        "stop": 14,
+        "invertita": 19
+      }
+    },
+    "timing": {
+      "n": 108,
+      "totalR": 2.78,
+      "meanR": 0.02574074,
+      "winPct": 62.03703704,
+      "perOpportunity": 0.00587738,
+      "doubleCostsR": -0.79,
+      "exits": {
+        "scadenza": 72,
+        "stop": 19,
+        "invertita": 17
+      }
+    }
+  },
+  "drawdownR": {
+    "grid": 27.56787127,
+    "selection": 8.81794321,
+    "timing": 12.07263854
+  },
+  "groups": {
+    "reversal": {
+      "n": 51,
+      "gridR": 7.51,
+      "netR": 8.28,
+      "meanR": 0.16235294,
+      "winsPct": 64.70588235,
+      "accumulated": 10,
+      "targets": {
+        "target_first": 24,
+        "edge_first": 26,
+        "unknown": 1
+      }
+    },
+    "failed_auction": {
+      "n": 15,
+      "gridR": 0.06,
+      "netR": -4.31,
+      "meanR": -0.28733333,
+      "winsPct": 46.66666667,
+      "accumulated": 0,
+      "targets": {
+        "target_first": 5,
+        "edge_first": 10
+      }
+    },
+    "continuation": {
+      "n": 42,
+      "gridR": -1.18,
+      "netR": -1.19,
+      "meanR": -0.02833333,
+      "winsPct": 64.28571429,
+      "accumulated": 10,
+      "targets": {
+        "no_target": 32,
+        "edge_first": 10
+      }
+    },
+    "no_trade": {
+      "n": 365,
+      "gridR": 5.72,
+      "netR": 0,
+      "meanR": null,
+      "winsPct": null,
+      "accumulated": 0,
+      "targets": {}
+    }
+  },
+  "years": {
+    "2024": {
+      "covered": 128,
+      "entered": 31,
+      "gridR": -1.3,
+      "selectionR": -2.25,
+      "timedR": -3.61
+    },
+    "2025": {
+      "covered": 144,
+      "entered": 27,
+      "gridR": -3.43,
+      "selectionR": 4.65,
+      "timedR": 3.56
+    },
+    "2026": {
+      "covered": 201,
+      "entered": 50,
+      "gridR": 16.84,
+      "selectionR": 3.99,
+      "timedR": 2.83
+    }
+  },
+  "primary": {
+    "n": 473,
+    "delta": -0.01972516,
+    "intervals": [
+      {
+        "block": 20,
+        "draws": 5000,
+        "seed": 20261228,
+        "valid": 5000,
+        "ci95": [
+          -0.08635782,
+          0.04894425
+        ]
+      },
+      {
+        "block": 60,
+        "draws": 5000,
+        "seed": 20261228,
+        "valid": 5000,
+        "ci95": [
+          -0.08167771,
+          0.03935375
+        ]
+      }
+    ]
+  },
+  "timingOnly": {
+    "n": 108,
+    "delta": -0.03342593,
+    "intervals": [
+      {
+        "block": 20,
+        "draws": 5000,
+        "seed": 20261228,
+        "valid": 5000,
+        "ci95": [
+          -0.1040259,
+          0.03231188
+        ]
+      },
+      {
+        "block": 60,
+        "draws": 5000,
+        "seed": 20261228,
+        "valid": 5000,
+        "ci95": [
+          -0.09912337,
+          0.02504898
+        ]
+      }
+    ]
+  },
+  "all": {
+    "reference": {
+      "n": 474,
+      "totalR": 11.76,
+      "meanR": 0.02481013,
+      "winPct": 53.16455696,
+      "perOpportunity": 0.02481013,
+      "doubleCostsR": -3.11,
+      "exits": {
+        "scadenza": 316,
+        "invertita": 99,
+        "stop": 59
+      }
+    },
+    "withAbstentions": {
+      "n": 108,
+      "totalR": 2.78,
+      "meanR": 0.02574074,
+      "winPct": 62.03703704,
+      "perOpportunity": 0.00586498,
+      "doubleCostsR": -0.79,
+      "exits": {
+        "scadenza": 72,
+        "stop": 19,
+        "invertita": 17
+      }
+    },
+    "deltaPerOpportunity": -0.01894515
+  },
+  "checks": {
+    "coverage": true,
+    "entries": true,
+    "intervals": false,
+    "drawdown": true,
+    "stress": false
+  },
+  "eligibleForForwardTest": false
+}
