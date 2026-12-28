@@ -1,0 +1,112 @@
+{
+  "latest": {
+    "day": "2026-12-24",
+    "rank": {
+      "carry": {
+        "USD": 1,
+        "EUR": 0.33333333,
+        "GBP": null,
+        "JPY": 0,
+        "CHF": null,
+        "CAD": 0.66666667,
+        "AUD": null,
+        "NZD": null
+      },
+      "momentum": {
+        "USD": 1,
+        "EUR": 0,
+        "GBP": 0.42857143,
+        "JPY": 0.71428571,
+        "CHF": 0.14285714,
+        "CAD": 0.57142857,
+        "AUD": 0.85714286,
+        "NZD": 0.28571429
+      },
+      "value": {
+        "USD": 0.28571429,
+        "EUR": 0.42857143,
+        "GBP": 0.14285714,
+        "JPY": 1,
+        "CHF": 0.57142857,
+        "CAD": 0.85714286,
+        "AUD": 0,
+        "NZD": 0.71428571
+      }
+    },
+    "candidates": []
+  },
+  "lastEligibleEvening": {
+    "day": "2026-12-16",
+    "rank": {
+      "carry": {
+        "USD": 1,
+        "EUR": 0.25,
+        "GBP": 0.75,
+        "JPY": 0,
+        "CHF": null,
+        "CAD": 0.5,
+        "AUD": null,
+        "NZD": null
+      },
+      "momentum": {
+        "USD": 1,
+        "EUR": 0.14285714,
+        "GBP": 0.42857143,
+        "JPY": 0.85714286,
+        "CHF": 0,
+        "CAD": 0.57142857,
+        "AUD": 0.71428571,
+        "NZD": 0.28571429
+      },
+      "value": {
+        "USD": 0.28571429,
+        "EUR": 0.42857143,
+        "GBP": 0.14285714,
+        "JPY": 1,
+        "CHF": 0.57142857,
+        "CAD": 0.85714286,
+        "AUD": 0,
+        "NZD": 0.71428571
+      }
+    },
+    "candidates": [
+      {
+        "pair": "GBPCAD",
+        "strategy": "proxy2y",
+        "dir": 1,
+        "votes": {
+          "proxy2y": 1
+        },
+        "grid": 1,
+        "signals": {
+          "carry": 0.25,
+          "momentum": -0.14285714,
+          "value": -0.71428571
+        },
+        "score": -0.18552038,
+        "equal": -0.20238095,
+        "weights": {
+          "carry": 0.3581805,
+          "momentum": 0.32090975,
+          "value": 0.32090975
+        },
+        "correlations": {
+          "carry_momentum": {
+            "n": 250,
+            "rho": -0.12692966
+          },
+          "carry_value": {
+            "n": 250,
+            "rho": -0.29922316
+          },
+          "momentum_value": {
+            "n": 252,
+            "rho": 0.11614089
+          }
+        },
+        "forecast": 0.40723981,
+        "confirmed": false
+      }
+    ]
+  }
+}

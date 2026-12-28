@@ -1,0 +1,431 @@
+{
+  "model": "rates-v3.1-equilibrio",
+  "horizon": 5,
+  "fixings": 3068,
+  "lastFixing": "2026-12-24",
+  "pairs": 28,
+  "evenings": 2812,
+  "activeEvenings": 1127,
+  "full": {
+    "from": "2016-01-04",
+    "until": "2026-12-16",
+    "sessions": 2806,
+    "stats": {
+      "current": {
+        "n": 1021,
+        "totalR": -26.68,
+        "meanR": -0.02613124,
+        "winPct": 50.24485798,
+        "maxDrawdownR": 59.14949017,
+        "profitFactor": 0.92367329,
+        "doubleCostsTotalR": -56.72,
+        "missingCarry": 12,
+        "exposure": {
+          "activeDays": 1450,
+          "repeatedDays": 909,
+          "maxPositions": 11,
+          "largest": {
+            "n": 5,
+            "leg": "+EUR",
+            "day": "2023-05-12"
+          }
+        }
+      },
+      "combined": {
+        "n": 539,
+        "totalR": -16.94,
+        "meanR": -0.03142857,
+        "winPct": 51.20593692,
+        "maxDrawdownR": 33.30436466,
+        "profitFactor": 0.91138777,
+        "doubleCostsTotalR": -33.04,
+        "missingCarry": 5,
+        "exposure": {
+          "activeDays": 1159,
+          "repeatedDays": 502,
+          "maxPositions": 9,
+          "largest": {
+            "n": 4,
+            "leg": "+AUD",
+            "day": "2023-02-10"
+          }
+        }
+      }
+    }
+  },
+  "preliminary": {
+    "from": "2021-01-04",
+    "until": "2023-12-29",
+    "sessions": 770,
+    "stats": {
+      "current": {
+        "n": 524,
+        "totalR": -40.37,
+        "meanR": -0.07704198,
+        "winPct": 47.51908397,
+        "maxDrawdownR": 54.38124933,
+        "profitFactor": 0.79338758,
+        "doubleCostsTotalR": -54.95,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 669,
+          "repeatedDays": 433,
+          "maxPositions": 11,
+          "largest": {
+            "n": 5,
+            "leg": "+EUR",
+            "day": "2023-05-12"
+          }
+        }
+      },
+      "combined": {
+        "n": 255,
+        "totalR": -21.47,
+        "meanR": -0.08419608,
+        "winPct": 49.01960784,
+        "maxDrawdownR": 27.52080103,
+        "profitFactor": 0.79043436,
+        "doubleCostsTotalR": -28.58,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 516,
+          "repeatedDays": 235,
+          "maxPositions": 9,
+          "largest": {
+            "n": 4,
+            "leg": "+AUD",
+            "day": "2023-02-10"
+          }
+        }
+      }
+    }
+  },
+  "validation": {
+    "from": "2024-01-02",
+    "until": "2026-12-16",
+    "sessions": 757,
+    "stats": {
+      "current": {
+        "n": 474,
+        "totalR": 11.76,
+        "meanR": 0.02481013,
+        "winPct": 53.16455696,
+        "maxDrawdownR": 27.56787127,
+        "profitFactor": 1.07844707,
+        "doubleCostsTotalR": -3.11,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 693,
+          "repeatedDays": 456,
+          "maxPositions": 8,
+          "largest": {
+            "n": 5,
+            "leg": "+USD",
+            "day": "2026-09-04"
+          }
+        }
+      },
+      "combined": {
+        "n": 273,
+        "totalR": 2.76,
+        "meanR": 0.01010989,
+        "winPct": 52.74725275,
+        "maxDrawdownR": 12.53121632,
+        "profitFactor": 1.0314781,
+        "doubleCostsTotalR": -5.95,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 593,
+          "repeatedDays": 267,
+          "maxPositions": 7,
+          "largest": {
+            "n": 4,
+            "leg": "+USD",
+            "day": "2026-06-23"
+          }
+        }
+      },
+      "equal": {
+        "n": 261,
+        "totalR": 2.78,
+        "meanR": 0.01065134,
+        "winPct": 53.25670498,
+        "maxDrawdownR": 16.94121632,
+        "profitFactor": 1.03321386,
+        "doubleCostsTotalR": -5.66,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 583,
+          "repeatedDays": 265,
+          "maxPositions": 7,
+          "largest": {
+            "n": 4,
+            "leg": "+USD",
+            "day": "2026-06-23"
+          }
+        }
+      },
+      "unique": {
+        "n": 362,
+        "totalR": 1.23,
+        "meanR": 0.00339779,
+        "winPct": 53.86740331,
+        "maxDrawdownR": 16.76783137,
+        "profitFactor": 1.01054527,
+        "doubleCostsTotalR": -10.11,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 692,
+          "repeatedDays": 283,
+          "maxPositions": 6,
+          "largest": {
+            "n": 4,
+            "leg": "+USD",
+            "day": "2026-05-22"
+          }
+        }
+      },
+      "rates": {
+        "n": 469,
+        "totalR": 11.17,
+        "meanR": 0.02381663,
+        "winPct": 53.30490405,
+        "maxDrawdownR": 28.86128638,
+        "profitFactor": 1.07474572,
+        "doubleCostsTotalR": -3.48,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 685,
+          "repeatedDays": 450,
+          "maxPositions": 8,
+          "largest": {
+            "n": 5,
+            "leg": "+USD",
+            "day": "2026-09-04"
+          }
+        }
+      },
+      "carry": {
+        "n": 404,
+        "totalR": -0.32,
+        "meanR": -0.00079208,
+        "winPct": 47.77227723,
+        "maxDrawdownR": 28.48048628,
+        "profitFactor": 0.99759254,
+        "doubleCostsTotalR": -13.34,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 679,
+          "repeatedDays": 390,
+          "maxPositions": 9,
+          "largest": {
+            "n": 5,
+            "leg": "+USD",
+            "day": "2026-09-07"
+          }
+        }
+      },
+      "momentum": {
+        "n": 428,
+        "totalR": -19.78,
+        "meanR": -0.04621495,
+        "winPct": 46.96261682,
+        "maxDrawdownR": 32.7744715,
+        "profitFactor": 0.86661272,
+        "doubleCostsTotalR": -33.44,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 684,
+          "repeatedDays": 413,
+          "maxPositions": 10,
+          "largest": {
+            "n": 4,
+            "leg": "+USD",
+            "day": "2024-11-26"
+          }
+        }
+      },
+      "value": {
+        "n": 389,
+        "totalR": -35.29,
+        "meanR": -0.09071979,
+        "winPct": 44.47300771,
+        "maxDrawdownR": 48.05060865,
+        "profitFactor": 0.76430909,
+        "doubleCostsTotalR": -48.27,
+        "missingCarry": 0,
+        "exposure": {
+          "activeDays": 676,
+          "repeatedDays": 405,
+          "maxPositions": 8,
+          "largest": {
+            "n": 4,
+            "leg": "+CAD",
+            "day": "2026-06-30"
+          }
+        }
+      }
+    },
+    "opportunities": {
+      "evenings": 578,
+      "candidates": 1214,
+      "usable": {
+        "carry": 1212,
+        "momentum": 1214,
+        "value": 1214
+      },
+      "insufficient": 0,
+      "confirmed": 679,
+      "differingWeightsDecisions": 93
+    },
+    "years": {
+      "2024": {
+        "current": {
+          "n": 128,
+          "totalR": -1.3,
+          "meanR": -0.01015625,
+          "winPct": 50
+        },
+        "combined": {
+          "n": 70,
+          "totalR": -3.3,
+          "meanR": -0.04714286,
+          "winPct": 54.28571429
+        }
+      },
+      "2025": {
+        "current": {
+          "n": 144,
+          "totalR": -3.43,
+          "meanR": -0.02381944,
+          "winPct": 51.38888889
+        },
+        "combined": {
+          "n": 84,
+          "totalR": -0.43,
+          "meanR": -0.00511905,
+          "winPct": 53.57142857
+        }
+      },
+      "2026": {
+        "current": {
+          "n": 202,
+          "totalR": 16.49,
+          "meanR": 0.08163366,
+          "winPct": 56.43564356
+        },
+        "combined": {
+          "n": 119,
+          "totalR": 6.49,
+          "meanR": 0.05453782,
+          "winPct": 51.2605042
+        }
+      }
+    },
+    "volatility": {
+      "current": {
+        "bassa": {
+          "n": 242,
+          "totalR": 2.26,
+          "meanR": 0.00933884,
+          "winPct": 54.54545455
+        },
+        "alta": {
+          "n": 52,
+          "totalR": 6.41,
+          "meanR": 0.12326923,
+          "winPct": 50
+        },
+        "normale": {
+          "n": 180,
+          "totalR": 3.09,
+          "meanR": 0.01716667,
+          "winPct": 52.22222222
+        }
+      },
+      "combined": {
+        "bassa": {
+          "n": 134,
+          "totalR": 0.09,
+          "meanR": 0.00067164,
+          "winPct": 54.47761194
+        },
+        "normale": {
+          "n": 111,
+          "totalR": 6.38,
+          "meanR": 0.05747748,
+          "winPct": 51.35135135
+        },
+        "alta": {
+          "n": 28,
+          "totalR": -3.71,
+          "meanR": -0.1325,
+          "winPct": 50
+        }
+      }
+    },
+    "alpha": {
+      "current": {
+        "n": 761,
+        "lag": 20,
+        "interceptRPerFixing": 0.03772801,
+        "ci95": [
+          -0.01114039,
+          0.08659641
+        ],
+        "loadings": {
+          "carry": 0.07319743,
+          "momentum": 0.24884794,
+          "value": 0.34019214
+        },
+        "r2": 0.11076574
+      },
+      "combined": {
+        "n": 761,
+        "lag": 20,
+        "interceptRPerFixing": 0.02746931,
+        "ci95": [
+          -0.00498515,
+          0.05992377
+        ],
+        "loadings": {
+          "carry": 0.24698044,
+          "momentum": 0.35095361,
+          "value": 0.31519545
+        },
+        "r2": 0.23216677
+      }
+    },
+    "deltaMeanR": -0.01470024,
+    "intervals": [
+      {
+        "block": 20,
+        "draws": 5000,
+        "seed": 20261228,
+        "valid": 5000,
+        "ci95": [
+          -0.10604759,
+          0.07047743
+        ]
+      },
+      {
+        "block": 60,
+        "draws": 5000,
+        "seed": 20261228,
+        "valid": 5000,
+        "ci95": [
+          -0.10117738,
+          0.0675512
+        ]
+      }
+    ],
+    "checks": {
+      "bothIntervalsPositive": false,
+      "positiveTotal": true,
+      "totalAtLeastOriginal": false,
+      "drawdownNoWorse": true,
+      "atLeast100": true
+    },
+    "eligibleForForwardTest": false
+  }
+}
