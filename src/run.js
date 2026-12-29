@@ -6,6 +6,7 @@ import { rateTimeline } from './rate-calendar.js';
 // Percorso completo: import CSV -> download fonti -> archivio -> motore -> backtest -> file della dashboard.
 import { estimate, bankAgreement, reerAsOf } from './estimate.js';
 import { decideCards } from './decide.js';
+import { buildTelegram } from './telegram.js';
 import { fetchMacroCb, loadMacroCb } from './macrocb.js';
 import { intradayReaction } from './dukascopy.js';
 import fs from 'node:fs';
@@ -264,7 +265,9 @@ export async function main() {
     writeJson(path.join(OUT, 'changes.json'), ch);
     const hist = readJson(path.join(OUT, 'changes_history.json'), []); hist.unshift({ at: now, as_of: R.asOf, status_changes: ch.status_changes.length, new_obs: ch.new_obs.reduce((a, x) => a + x.added, 0), reports_added: ch.reports_added.length, run: health.run?.url || null }); writeJson(path.join(OUT, 'changes_history.json'), hist.slice(0, 60));
   }
-  writeJson(path.join(OUT, 'latest.json'), { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, surprise: R.surprise || null, terms_of_trade: R.terms_of_trade || null, cb_tone: R.cb_tone || null, signal_instant: R.signalInstant, briefing: briefing.schedule, coverage, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: intraday || delay<0, rows, cot: R.cot, uor: R.uor });
+  const latestOut = { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, surprise: R.surprise || null, terms_of_trade: R.terms_of_trade || null, cb_tone: R.cb_tone || null, signal_instant: R.signalInstant, briefing: briefing.schedule, coverage, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: intraday || delay<0, rows, cot: R.cot, uor: R.uor };
+  writeJson(path.join(OUT, 'latest.json'), latestOut);
+  try { writeJson(path.join(OUT, 'telegram.json'), buildTelegram(latestOut, S, { now })); } catch (e) { console.warn('Bozze Telegram non generate:', e.message); }
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
   if (CAL) writeJson(path.join(OUT, 'calibration.json'), { ...CAL, live: { ...CAL.live, wP: undefined, wR: undefined } });

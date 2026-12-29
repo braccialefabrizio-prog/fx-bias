@@ -165,3 +165,7 @@
 .pchart .phist{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
 .plev{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0 4px;font-variant-numeric:tabular-nums}
 .tdbox{padding:8px 0}.tdrow{display:flex;gap:8px;flex-wrap:wrap}.tdrow input{flex:1;min-width:220px;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink)}
+
+/* pagina Telegram */
+.tg-text{width:100%;min-height:320px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif;resize:vertical;margin:8px 0}
+.tg-canvas{width:100%;max-width:540px;height:auto;display:block;border:1px solid var(--line);border-radius:8px;margin:8px 0}
