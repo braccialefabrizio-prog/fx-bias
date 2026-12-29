@@ -1,4 +1,4 @@
-import {day,clock,percent,duration,periods,urlOK} from './redazione-model.js';
+import {day,clock,percent,duration,periods,urlOK} from './redazione-model.js?v=ia1';
 
 const ink='#101215', paper='#faf8f2',orange='#ff772e', dark='#b54008';
 const sans='Inter, Arial, sans-serif', serif='Georgia, "Times New Roman", serif', mono='monospace';
@@ -209,5 +209,6 @@ export async function editionZip(s,texts,cards) {
   }
   files['Dietro-il-cambio.pdf']=await makePDF(letter(s,texts.Newsletter),s.refs);
   files['Fonti.txt']=s.sourceLine+'\n'+s.links+'\n'+s.disclosure;
+  if(s.ai)files['Note-redazione.txt']=['Bozza assistita da '+s.g.ai.model,'Lettura generata il '+s.g.ai.at,s.ai.domanda,s.ai.lettura,s.ai.verifica,s.evidence,s.desk?.full,'Verifica i riferimenti e il testo prima di condividere.'].filter(Boolean).join('\n\n');
   return pack(files);
 }

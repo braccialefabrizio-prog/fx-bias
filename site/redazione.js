@@ -1,11 +1,11 @@
 import {esc,rome} from './format.js';
-import {channels,day,clock,newsStory,deskStories,drafts,cards,urlOK,duration,percent,periods} from './redazione-model.js';
-import {draw,letter,editionZip,makePDF,save,savePng} from './redazione-export.js';
+import {channels,day,clock,newsStory,deskStories,drafts,cards,urlOK,duration,percent,periods} from './redazione-model.js?v=ia1';
+import {draw,letter,editionZip,makePDF,save,savePng} from './redazione-export.js?v=ia1';
 
 const feedURL='https://raw.githubusercontent.com/braccialefabrizio-prog/fx-bias/redazione-data/redazione.json';
 const storage='ef-redazione-v1';
 const empty={notes:{},review:{},archive:{}};
-let session={selected:'',channel:'Telegram',section:'Notizie',search:''},stop;
+let session={onlyAI:false,selected:'',channel:'Telegram',section:'Notizie',search:''},stop;
 let memory;
 function readState(){
   try{return memory??=JSON.parse(localStorage.getItem(storage))||structuredClone(empty);}
@@ -58,6 +58,33 @@ function priority(g,now){
   return (g.rank||0)+Math.max(0,8-age/3)+(g.topic==='Mercati'?0:1);
 }
 
+function editorialPanel(s) {
+  if(!s.g)return '';
+  const d=s.desk;
+  const mode=s.availableAI?tabs('mode',['Lettura IA','Solo dati'],s.ai?'Lettura IA':'Solo dati'):'';
+  const desk=d?'<div class="ef-fx"><div class="ef-row"><b>'+esc(d.heading)+'</b><a href="#'+esc(s.g.desk.pair)+'">Scheda '+esc(d.pair)+' ↗</a></div>'+
+    [d.bias,d.related,d.position,d.auction].filter(Boolean).map(t=>'<p>'+esc(t)+'</p>').join('')+
+    '<small>Edizione del desk aggiornata il '+esc(rome(s.g.desk.generated))+'. Il confronto con la notizia è descrittivo.</small></div>':'';
+  const copy=s.ai?'<div class="ef-ai"><div class="ef-row">'+hl('Ipotesi da verificare')+
+    '<small>'+esc(s.g.ai.model)+' · '+({domanda:'Domanda IA',lettura:'Testo IA',entrambe:'Domanda e testo IA'}[s.g.ai.generated]||'Bozza IA')+' · '+esc(rome(s.g.ai.at))+'</small></div><h3>'+esc(s.ai.domanda)+'</h3>'+
+    '<p>'+esc(s.focus)+'</p><div class="ef-test"><strong>Cosa guardo</strong><p>'+esc(s.ai.verifica)+'</p>'+
+    (s.evidence?'<strong>Riscontro sui prezzi</strong><p>'+esc(s.evidence)+'</p>':'<p>In attesa di due prezzi confrontabili.</p>')+'</div>'+
+    (s.g.caseStudy?'<p>'+esc(s.context)+'</p>':'')+'<small>'+esc(s.note)+'</small></div>':
+    '<div class="ef-interpret"><b>'+(s.availableAI?'Riscontro sui prezzi':'Scheda dati')+'</b><p>'+esc([s.reversal,s.context].filter(Boolean).join(' '))+'</p><small>'+esc(s.note)+'</small></div>';
+  return '<div class="ef-edition">'+mode+copy+desk+'</div>';
+}
+function editorialStatus(stories,section,view,feed){
+  if(section!=='Notizie')return '';
+  const count=stories.filter(s=>s.availableAI).length;
+  return '<button type="button" class="ef-filter" data-act="filter" aria-pressed="'+view+'" '+(!count?'disabled':'')+'>'+
+    '<span>IA editoriale <b>'+count+'</b></span><span>'+(count?(view?'Tutte le notizie ↗':'Filtra bozze ↗'):'Solo schede dati')+'</span></button>'+
+    '<details class="ef-explain"><summary>Come nasce la lettura</summary>'+
+    '<p>Il modello sul server usa i titoli e le brevi sintesi disponibili nei flussi. Propone una domanda e un’ipotesi economica. '+
+    'Il generatore aggiunge il controllo sui prezzi e il quadro FX, indipendente dal testo. Le schede in coda o senza una bozza valida restano consultabili.</p>'+
+    (feed?.editorial?'<p>'+esc(feed.editorial.model)+' · '+esc(feed.editorial.queued)+' in coda</p>':'')+
+    '<p>Controlla le fonti prima di condividere. Le note e le correzioni personali non vengono inviate al modello.</p></details>';
+}
+
 export function stopRedazione(){stop?.();stop=null;}
 export function bindRedazione(node,T,initial,deepLink){
   stopRedazione();
@@ -70,8 +97,10 @@ export function bindRedazione(node,T,initial,deepLink){
     catch{whenSaved='Salvataggio locale non disponibile. Scarica il pacchetto.';}
     if(q('#ef-saved'))q('#ef-saved').textContent=whenSaved;
   };
+  const variant=s=>s.ai?e.notes[s.id]?.ai:e.notes[s.id];
   const reviewed=s=>e.review[s.id]===s.version;
-  const changed=s=>e.archive[s.id]&&e.archive[s.id].version!==s.version;
+  const dataVersion=s=>s.availableAI?newsStory(s.g,feed?.markets||initial?.markets||{},true).version:s.version;
+  const changed=s=>e.archive[s.id]&&e.archive[s.id].version!==dataVersion(s);
   const timeBox=()=>'<small>Ora di Roma · '+esc(feedStatus(feed))+'</small>';
   const nowLink=()=>'<a href="#telegram">Archivio Telegram ↗</a>';
   function build(){
@@ -79,17 +108,17 @@ export function bindRedazione(node,T,initial,deepLink){
     const arr=(feed?.groups||[]).filter(g=>g.refs?.length&&g.at&&g.windows).slice().sort((a,b)=>priority(b,now)-priority(a,now));
     const example=initial?.groups?.find(g=>g.caseStudy);
     if(example&&!arr.some(g=>g.id===example.id))arr.push(example);
-    stories=[...arr.map(g=>newsStory(g,feed?.markets||initial?.markets||{})),...deskStories(T)];
-    if(deepLink&&stories.some(s=>s.id===deepLink)){session.selected=deepLink;session.section=known().g?'Notizie':'Rubriche';deepLink=null;}
+    stories=[...arr.map(g=>newsStory(g,feed?.markets||initial?.markets||{},!e.notes[g.id]?.basic)),...deskStories(T)];
+    if(deepLink&&stories.some(s=>s.id===deepLink)){session.selected=deepLink;session.onlyAI=false;session.section=known().g?'Notizie':'Rubriche';deepLink=null;}
   }
   function filtered(){
-    return stories.filter(s=>session.section==='Rubriche'?!s.g:session.section==='Da riprendere'?changed(s):!!s.g)
-      .filter(s=>[s.topic,s.g?.area,s.g?.title,s.title,s.base,s.original?.text,...s.rows.filter(r=>r.values.some(Number.isFinite)).map(r=>r.label)].join(' ').toLowerCase().includes(session.search.trim().toLowerCase()));
+    return stories.filter(s=>session.section==='Rubriche'?!s.g:session.section==='Da riprendere'?changed(s):!!s.g&&(!session.onlyAI||s.availableAI))
+      .filter(s=>[s.topic,s.g?.area,s.g?.title,s.title,s.base,s.desk?.pair,s.ai?.domanda,s.original?.text,...s.rows.filter(r=>r.values.some(Number.isFinite)).map(r=>r.label)].join(' ').toLowerCase().includes(session.search.trim().toLowerCase()));
   }
   function renderList(){
     const list=filtered();
     q('#ef-queue').innerHTML=list.map(s=>'<button class="ef-item" data-id="'+esc(s.id)+'" aria-current="'+(story?.id===s.id)+'">'+
-      '<span>'+esc(s.g?.caseStudy?'Caso guida':s.topic)+(s.g?.area?' · '+esc(s.g.area):'')+'</span>'+
+      '<span>'+esc(s.g?.caseStudy?'Caso guida':s.topic)+(s.g?.area?' · '+esc(s.g.area):'')+(s.availableAI?' <i class="ef-tag">IA</i>':'')+'</span>'+
       '<strong>'+esc(s.title)+'</strong><small>'+esc(s.g?day(s.date).slice(0,6)+' · '+clock(s.date):s.status)+' · '+
       (changed(s)?'Nuovi dati':reviewed(s)?'Rivista':s.g?s.refs.length+' '+(s.refs.length===1?'articolo':'articoli'):'Bozza')+'</small></button>').join('')||
       '<p class="ef-empty">'+(session.section==='Da riprendere'?'Quando arrivano nuove misure per una storia salvata, la ritrovi qui.':'Nessun risultato. Prova un altro filtro.')+'</p>';
@@ -100,10 +129,11 @@ export function bindRedazione(node,T,initial,deepLink){
     story=known();
     const old=Object.entries(e.archive).sort((a,b)=>b[1].at.localeCompare(a[1].at));
     node.innerHTML='<header class="ef-header"><div><div class="ef-label">EASY FINANCE &nbsp; / &nbsp; CONTENUTI</div><h1>Redazione<span>.</span></h1>'+
-      '<p>Notizie, reazioni e bozze per i tuoi canali.</p></div><div class="ef-side"><div>'+timeBox()+' '+btn('refresh','Aggiorna')+'</div>'+
+      '<p>Notizie, letture IA e riscontri del desk FX.</p></div><div class="ef-side"><div>'+timeBox()+' '+btn('refresh','Aggiorna')+'</div>'+
       '<div>'+nowLink()+' '+health(feed)+'</div></div></header>'+
       '<p id="ef-alert" role="status"></p>'+
       '<div class="ef-columns"><aside><div class="ef-top">'+tabs('section',['Notizie','Rubriche','Da riprendere'],session.section)+
+      editorialStatus(stories,session.section,session.onlyAI,feed)+
       '<input id="ef-search" type="search" placeholder="Cerca una storia o una valuta" aria-label="Cerca" value="'+esc(session.search)+'">'+
       '<div class="ef-guide">'+(stories.some(s=>s.g?.caseStudy)?btn('guide','Caso guida · USA e Cuba ↗'):'')+
       '<span>'+stories.filter(changed).length+' da riprendere</span></div></div><div id="ef-queue"></div>'+
@@ -116,7 +146,7 @@ export function bindRedazione(node,T,initial,deepLink){
     const s=story;
     if(!s){q('#ef-main').innerHTML='<p class="ef-empty">Nessuna storia disponibile per questa selezione.</p>';return;}
     const related=s.g?.overlaps?.length?'<p class="ef-warn">Nella finestra di ±30 min · '+esc(s.g.overlaps.join(' • '))+'</p>':'';
-    const saved=e.notes[s.id];
+    const saved=variant(s);
     const prior=saved?.forVersion&&saved.forVersion!==s.version&&Object.keys(saved.edits||{}).length?
       '<details class="ef-previous"><summary>Testi modificati nella versione precedente</summary>'+
       Object.entries(saved.edits).map(([k,v])=>'<b>'+esc(k)+'</b><div class="ef-arch">'+esc(v)+'</div>').join('')+'</details>':'';
@@ -124,9 +154,9 @@ export function bindRedazione(node,T,initial,deepLink){
     q('#ef-main').innerHTML='<section class="ef-sheet"><div class="ef-meta">'+hl(s.topic)+(s.g?.area?hl(s.g.area):'')+'<span>'+esc(s.stamp)+'</span>'+
       '<span class="ef-status">'+esc(s.status)+'</span></div><h2>'+esc(s.title)+'</h2>'+
       '<p class="ef-intro">'+esc(s.base)+'</p>'+links(s)+related+changes(s)+
-      (s.g?'<div class="ef-interpret"><b>La lettura</b><p>'+esc([s.reversal,s.focus].filter(Boolean).join(' '))+'</p><small>'+esc(s.note)+'</small></div>':'')+old+prior+'</section>'+
+      editorialPanel(s)+old+prior+'</section>'+
       '<section class="ef-studio"><div class="ef-row"><h3>Prepara l’uscita</h3>'+btn('zip','Scarica tutto · ZIP','primary')+'</div>'+
-      '<small>Bozze da verificare. Nessun invio automatico. Note e modifiche rimangono in questo browser.</small>'+
+      '<small>'+(s.ai?'Bozza assistita da IA. Rileggi prima di condividere.':'Bozza da verificare.')+' Nessun invio automatico. Note e modifiche rimangono in questo browser.</small>'+
       '<div class="ef-voice"><label for="ef-note">La tua lettura</label><textarea rows="2" maxlength="510" id="ef-note" placeholder="Una frase personale da aggiungere a tutti i formati…">'+esc(e.notes[s.id]?.personal||'')+'</textarea></div>'+
       tabs('channel',channels,session.channel)+'<div id="ef-composer"></div>'+
       '<div class="ef-row ef-actions">'+btn('review',reviewed(s)?'Annulla revisione':'Segna come rivista')+btn('save','Salva per la verifica')+'<small id="ef-saved" role="status"></small></div></section>';
@@ -134,7 +164,8 @@ export function bindRedazione(node,T,initial,deepLink){
   }
   const getAll=()=>{
     const s=story,n=e.notes[s.id]||{};
-    const custom=n.forVersion===s.version?n.edits||{}:{};
+    const v=variant(s);
+    const custom=v?.forVersion===s.version?v.edits||{}:{};
     return {texts:{...drafts(s,n.personal),...custom},visuals:cards(s,n.personal)};
   };
   function compose(){
@@ -171,7 +202,7 @@ export function bindRedazione(node,T,initial,deepLink){
       if(!active||!node.isConnected)return;
       if(data&&(!feed||Date.parse(data.generated_at)>Date.parse(feed.generated_at))){
         if(!manual&&((node.contains(document.activeElement)&&document.activeElement.matches('textarea,input'))||
-          (story&&Object.keys(e.notes[story.id]?.edits||{}).length))){
+          (story&&Object.keys(variant(story)?.edits||{}).length))){
           newFeed=data;result('Nuova edizione disponibile. Premi Aggiorna per visualizzarla.');return;
         }
         newFeed=null;feed=data;render();result('Notizie aggiornate. Le tue copie salvate rimangono nell’archivio locale.');
@@ -189,19 +220,30 @@ export function bindRedazione(node,T,initial,deepLink){
       const txt=getAll().texts;
       node.querySelectorAll('[data-text]').forEach(x=>{x.value=txt[x.dataset.text];});
     }else if(t.dataset.text){
-      if(n.forVersion!==story.version){n.edits={};n.forVersion=story.version;}
-      n.edits[t.dataset.text]=t.value;
+      const v=story.ai?(n.ai??={}):n;
+      if(v.forVersion!==story.version){v.edits={};v.forVersion=story.version;}
+      v.edits[t.dataset.text]=t.value;
     }else return;
     delete e.review[id];q('[data-act=review]').textContent='Segna come rivista';write();preview();renderList();
   };
   node.onclick=async ev=>{
     const b=ev.target.closest('button');
     if(!b||!node.contains(b))return;
-    const {section,id,act,channel}=b.dataset;
-    if(section){session.section=section;session.search='';session.selected='';render();return;}
+    const {section,id,act,channel,mode}=b.dataset;
+    if(act==='filter'){
+      session.onlyAI=!session.onlyAI;session.search='';
+      if(!story?.availableAI)session.selected='';
+      render();return;
+    }
+    if(mode&&story?.availableAI){
+      const n=e.notes[story.id]??={};
+      n.basic=mode==='Solo dati';
+      write();build();story=known();renderList();renderStory();return;
+    }
+    if(section){session.onlyAI=false;session.section=section;session.search='';session.selected='';render();return;}
     if(id||act==='guide'){
       session.selected=id||stories.find(s=>s.g?.caseStudy)?.id;
-      if(act==='guide'){session.section='Notizie';session.search='';render();}
+      if(act==='guide'){session.onlyAI=false;session.section='Notizie';session.search='';render();}
       else{story=known();renderList();renderStory();}
       if(matchMedia('(max-width: 860px)').matches)q('#ef-main').scrollIntoView({block:'start'});
       return;
@@ -216,14 +258,14 @@ export function bindRedazione(node,T,initial,deepLink){
     const name='Easy-Finance-'+s.date.slice(0,10)+'-'+s.id.replace(/[^\w-]/g,'').slice(0,32);
     if(act==='next'||act==='prev'){index+=act==='next'?1:-1;preview();return;}
     if(act==='reset'){
-      const edits=e.notes[s.id]?.edits;
+      const edits=variant(s)?.edits;
       if(edits&&Object.hasOwn(edits,ch)&&!confirm('Ripristinare la bozza generata per questo canale?'))return;
       if(edits)delete edits[ch];delete e.review[s.id];write();renderList();renderStory();return;
     }
     if(act==='review'){if(reviewed(s))delete e.review[s.id];else e.review[s.id]=s.version;write();renderList();b.textContent=reviewed(s)?'Annulla revisione':'Segna come rivista';return;}
     if(act==='save'){
       if(e.archive[s.id]&&!confirm('Sostituire la copia locale salvata per questa storia?'))return;
-      e.archive[s.id]={at:new Date().toISOString(),title:s.title,text:texts.Telegram,version:s.version};
+      e.archive[s.id]={at:new Date().toISOString(),title:s.title,text:texts.Telegram,version:dataVersion(s)};
       write();render();info(whenSaved);return;
     }
     b.disabled=true;

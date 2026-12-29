@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['src/newsroom.js', 'tools/redazione.mjs', '.github/workflows/redazione.yml']
+    paths: ['src/newsroom.js', 'src/editoriale.js', 'tools/*editoriale*', 'tools/redazione.mjs', '.github/workflows/redazione.yml']
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
   news:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -31,6 +31,8 @@ jobs:
             src
             tools
             site/data/redazione.json
+            site/data/latest.json
+            tests/editoriale.test.js
             data/events.json
             tests/newsroom.test.js
             site/redazione-model.js
@@ -42,7 +44,7 @@ jobs:
       - name: Dipendenze e verifiche
         run: |
           npm ci --no-audit --ignore-scripts
-          node --test tests/newsroom.test.js
+          node --test tests/newsroom.test.js tests/editoriale.test.js
       - name: Leggi ultima edizione pubblica
         run: |
           set -eu
@@ -56,8 +58,11 @@ jobs:
             test -s redazione.json
           fi
       - name: Aggiorna notizie e confronti M1
+        id: raccolta
+        env:
+          EF_QUEUE: ${{ runner.temp }}/coda-ef.json
         run: node tools/redazione.mjs "$RUNNER_TEMP/edizione/redazione.json"
-      - name: Salva solo il JSON su redazione-data
+      - name: Pubblica subito notizie e prezzi su redazione-data
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -68,4 +73,30 @@ jobs:
           git add -- redazione.json
           if git diff --cached --quiet; then exit 0; fi
           git commit -qm "Notizie $(date -u +%FT%RZ)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/redazione-data
+
+      - name: Ripristina il modello verificato
+        if: steps.raccolta.outputs.pending != '0'
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/modello-ef
+          key: ef-qwen35-4b-q4k-00fe7986-llama-b13801
+      - name: Scrivi le letture sul runner
+        if: steps.raccolta.outputs.pending != '0'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          EF_QUEUE: ${{ runner.temp }}/coda-ef.json
+        run: bash tools/avvia-editoriale.sh "$RUNNER_TEMP/edizione/redazione.json"
+      - name: Aggiungi le letture che hanno superato i controlli
+        if: steps.raccolta.outputs.pending != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/edizione"
+          git add -- redazione.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -qm "Letture editoriali $(date -u +%FT%RZ)"
           git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/redazione-data

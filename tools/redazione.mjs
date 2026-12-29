@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { FEEDS, MARKETS, WINDOWS, parseFeed, groupNews, measure, quoteIndex } from '../src/newsroom.js';
 
+import {planEdition} from '../src/editoriale.js';
 const hour=3600_000;
 async function read(feed) {
   const r=await fetch(feed.url,{signal:AbortSignal.timeout(14000),headers:{Accept:'application/rss+xml, application/xml, text/xml, */*'}});
@@ -25,7 +26,7 @@ async function pool(items,limit,fn){
   const queue=items.slice();
   await Promise.all(Array.from({length:limit},async()=>{while(queue.length)await fn(queue.shift());}));
 }
-export async function collect({previous=null,calendar=[],now=Date.now(),readFeed=read,getBars=prices}={}){
+export async function collect({previous=null,calendar=[],latest=null,queue=[],now=Date.now(),readFeed=read,getBars=prices}={}){
   const health=[],rows=[],quotes={};
   await pool(FEEDS,4,async f=>{
     const report={name:f.name,url:f.url};
@@ -52,8 +53,10 @@ export async function collect({previous=null,calendar=[],now=Date.now(),readFeed
     }catch{missing.push(id);}
   });
   measure(groups,quotes,calendar,now);
-  return {version:1, generated_at:new Date(now).toISOString(), markets:MARKETS,
+  const edition={version:1, generated_at:new Date(now).toISOString(), markets:MARKETS,
     sources:health.sort((a,b)=>a.url.localeCompare(b.url)),missing:missing.sort(),groups};
+  queue.push(...planEdition(edition,latest,rows,now));
+  return edition;
 }
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
@@ -61,7 +64,13 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const file=existsSync(out)?out:'site/data/redazione.json';
   const previous=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):null;
   const calendar=JSON.parse(readFileSync('data/events.json','utf8'));
-  const next=await collect({previous,calendar});
+  const queue=[];
+  let latest=null;
+  try { latest=JSON.parse(readFileSync('site/data/latest.json','utf8')); }catch{ console.warn('Desk non disponibile'); }
+  const next=await collect({previous,calendar,latest,queue});
+  if(process.env.EF_QUEUE)writeFileSync(process.env.EF_QUEUE,JSON.stringify(queue),{mode:0o600});
+  if(process.env.GITHUB_OUTPUT&&process.env.EF_QUEUE)writeFileSync(process.env.GITHUB_OUTPUT,'pending='+queue.length+'\n',{flag:'a'});
+  console.log('IA editoriale',next.editorial.ready,'pronte,',queue.length,'da elaborare in questo ciclo');
   console.log(next.sources.filter(x=>x.ok).length,'fonti disponibili,',next.groups.length,'storie, mercati non letti:',next.missing.join(', ')||'nessuno');
   if(!next.sources.some(s=>s.ok))console.warn('::warning::Nessuna fonte disponibile. Conservo le storie recenti e segnalo il problema.');
   writeFileSync(out,JSON.stringify(next)+'\n');

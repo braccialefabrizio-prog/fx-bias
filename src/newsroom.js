@@ -43,7 +43,8 @@ function fromItem(item,feed,now) {
     !hosts.some(h=>u.hostname===h||u.hostname.endsWith('.'+h)))return;
   u.protocol='https:';u.hash='';
   for(const key of [...u.searchParams.keys()])if(/^(at_|utm_|ref$)/i.test(key))u.searchParams.delete(key);
-  return {title:title.slice(0,300),url:u.href,source:feed.name,at:iso(time),ccy:feed.ccy};
+  const summary=tidy(item.description||item.summary||'').slice(0,500);
+  return {title:title.slice(0,300),url:u.href,source:feed.name,at:iso(time),ccy:feed.ccy,...(summary?{summary}:{})};
 }
 
 // Solo metadati da host configurati. Nessun recupero delle pagine puntate dai titoli.
@@ -53,7 +54,7 @@ export function parseFeed(xml,feed,now=Date.now()) {
   p.on('opentag',n=>{
     depth++;const name=n.name.toLowerCase();
     if(name==='item'){item={};at=depth;count++;}
-    else if(item && depth===at+1 && ['title','link','pubdate','dc:date'].includes(name))field=name;
+    else if(item && depth===at+1 && ['title','link','pubdate','dc:date','description','summary'].includes(name))field=name;
   });
   const consume=s=>{if(item&&field)item[field]=(item[field]||'')+s;};
   p.on('text',consume);p.on('cdata',consume);
@@ -123,7 +124,7 @@ function compatible(group,row,c) {
 }
 
 export function groupNews(rows,previous=[],now=Date.now()) {
-  const groups=structuredClone(previous).filter(g=>Date.parse(g.at)<=now && now-Date.parse(g.at)<7*24*H);
+  const groups=structuredClone(previous).filter(g=>Date.parse(g.at)<=now && (g.caseStudy||now-Date.parse(g.at)<7*24*H));
   const known=new Set(groups.flatMap(g=>g.refs.map(r=>r.url)));
   for(const row of [...rows].sort((a,b)=>a.at.localeCompare(b.at))){
     const c=classify(row);
@@ -141,7 +142,7 @@ export function groupNews(rows,previous=[],now=Date.now()) {
     known.add(row.url);
   }
   for(const g of groups)g.rank=score(g);
-  return groups.sort((a,b)=>b.at.localeCompare(a.at)).slice(0,180);
+  return groups.sort((a,b)=>(Number(!!b.caseStudy)-Number(!!a.caseStudy))||b.at.localeCompare(a.at)).slice(0,180);
 }
 
 // Ancora arrotondata per difetto. Solo minuti chiusi, nessun prezzo riportato
