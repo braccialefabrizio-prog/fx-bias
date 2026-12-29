@@ -1,0 +1,71 @@
+name: Redazione Easy Finance
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/newsroom.js', 'tools/redazione.mjs', '.github/workflows/redazione.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: easy-finance-news
+  cancel-in-progress: false
+
+jobs:
+  news:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /package.json
+            /package-lock.json
+            src
+            tools
+            site/data/redazione.json
+            data/events.json
+            tests/newsroom.test.js
+            site/redazione-model.js
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Dipendenze e verifiche
+        run: |
+          npm ci --no-audit --ignore-scripts
+          node --test tests/newsroom.test.js
+      - name: Leggi ultima edizione pubblica
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/edizione"
+          cd "$RUNNER_TEMP/edizione"
+          git init -q -b redazione-data
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if [ -n "$(git ls-remote --heads origin refs/heads/redazione-data)" ]; then
+            git fetch --depth=1 origin redazione-data
+            git checkout --detach FETCH_HEAD
+            test -s redazione.json
+          fi
+      - name: Aggiorna notizie e confronti M1
+        run: node tools/redazione.mjs "$RUNNER_TEMP/edizione/redazione.json"
+      - name: Salva solo il JSON su redazione-data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/edizione"
+          git config user.name "Easy Finance"
+          git config user.email "actions@users.noreply.github.com"
+          git add -- redazione.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -qm "Notizie $(date -u +%FT%RZ)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/redazione-data

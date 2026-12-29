@@ -29,9 +29,10 @@ const evName = t => (EVT.find(([re]) => re.test(t)) || [null, t])[1];
 
 /** Variazione in punti base del 2 anni nelle ultime `n` osservazioni disponibili alla sera del segnale. */
 function y2Change(S, ccy, instant, n = 5) {
-  const o = (S.series['y2.' + ccy]?.obs || []).filter(x => x.v != null && (!x.avail || x.avail <= instant));
-  if (o.length <= n) return null;
-  return { bp: Math.round((o.at(-1).v - o.at(-1 - n).v) * 100), last: o.at(-1).v, d: o.at(-1).d };
+  const o = (S.series['y2.' + ccy]?.obs || []).filter(x => Number.isFinite(x.v) && x.d <= instant.slice(0,10) && (!x.avail || Date.parse(x.avail) <= Date.parse(instant)));
+  // Evita che una serie ferma da giorni sia presentata come un dato corrente.
+  if (o.length <= n || Date.parse(instant.slice(0,10)) - Date.parse(o.at(-1).d) > 4 * DAYMS) return null;
+  return { bp: Math.round((o.at(-1).v - o.at(-1 - n).v) * 100), last: o.at(-1).v, from: o.at(-1 - n).d, d: o.at(-1).d };
 }
 
 function eveningBrief(L, S, now) {
@@ -58,10 +59,10 @@ function eveningBrief(L, S, now) {
 
   // tassi a 2 anni: i due movimenti più ampi, con il significato
   const rates = CCYS.map(c => ({ c, ...y2Change(S, c, L.signal_instant || now) })).filter(x => x.bp != null && Number.isFinite(x.bp));
-  const moves = rates.filter(x => Math.abs(x.bp) >= 5).sort((a, b) => Math.abs(b.bp) - Math.abs(a.bp)).slice(0, 2);
+  const moves = rates.filter(x => x.d <= day && Math.abs(x.bp) >= 5).sort((a, b) => Math.abs(b.bp) - Math.abs(a.bp)).slice(0, 2);
   for (const x of moves) {
     const up = x.bp > 0, pts = it((Math.abs(x.bp) / 100).toFixed(2));
-    lines.push(`📈 ${cap(AREA[x.c])} il rendimento dei titoli di Stato a 2 anni è ${up ? 'salito' : 'sceso'} di ${pts} punti in una settimana: il mercato si aspetta tassi ${up ? 'più alti' : 'più bassi'} dalla ${BANK[x.c]}. Di solito ${up ? 'sostiene ' + withArt(x.c) : 'pesa ' + sul(x.c)}.`);
+    lines.push(`📈 ${cap(AREA[x.c])} il rendimento dei titoli di Stato a 2 anni è ${up ? 'salito' : 'sceso'} di ${pts} punti percentuali tra il ${dmy(x.from)} e il ${dmy(x.d)}.`);
   }
   facts.rates = rates;
 
@@ -91,7 +92,7 @@ function eveningBrief(L, S, now) {
   if (ev.length) {
     lines.push('', '🗓️ Da seguire (ora italiana):');
     for (const e of ev) lines.push(`• ${romeTime(e.time_utc)} · ${evName(e.title)} ${AREA[e.ccy] || e.ccy}${e.consensus ? ` (attese ${e.consensus}, precedente ${e.previous ?? 'n.d.'})` : ''}`);
-  } else lines.push('', '🗓️ Nessun appuntamento importante fino a domani sera.');
+  } else lines.push('', '🗓️ Nel calendario disponibile non risultano eventi ad alto impatto nelle prossime 30 ore.');
 
   lines.push('', DISCLAIMER);
   return { id: 'sera', title: `Il punto sul Forex · ${romeDay(day + 'T12:00:00Z')}`, when: 'ogni sera', text: lines.join('\n'), chart: 'strength', facts };
@@ -112,7 +113,7 @@ function weekAhead(S, now) {
   const t0 = Date.parse(now), ev = (S.events || []).filter(e => e.impact === 'high' && Date.parse(e.time_utc) > t0 && Date.parse(e.time_utc) <= t0 + 7 * DAYMS && !/Holiday|Bank Holiday/i.test(e.title))
     .sort((a, b) => a.time_utc < b.time_utc ? -1 : 1);
   const lines = ['📅 Easy Finance · La settimana sul Forex'];
-  if (!ev.length) return post('settimana', 'La settimana in arrivo', 'lunedì mattina', [...lines, 'Settimana tranquilla: nessun appuntamento ad alto impatto nei prossimi sette giorni.']);
+  if (!ev.length) return post('settimana', 'La settimana in arrivo', 'lunedì mattina', [...lines, 'Nel calendario disponibile non risultano appuntamenti ad alto impatto nei prossimi sette giorni. Ricontrolliamo il calendario a inizio settimana.']);
   let lastDay = '';
   for (const e of ev.slice(0, 10)) {
     const d = romeDate(e.time_utc);
@@ -177,7 +178,7 @@ function numberOfWeek(L, S, now) {
   const c = [];
   for (const r of L.rows || []) for (const [k, v] of Object.entries(r.reer || {})) if (v?.pct != null) c.push({ kind: 'reer', ccy: k, pct: v.pct, from: Math.min(2000, +v.month.slice(0, 4)), score: Math.abs(v.pct - 50) });
   for (const v of Object.values(L.cot || {})) if (v?.percentile != null) c.push({ kind: 'cot', ccy: v.ccy, pct: v.percentile, net: v.net, yrs: Math.round((v.hist_weeks || 156) / 52), score: Math.abs(v.percentile - 50) - 3 });
-  for (const ccy of CCYS) { const y = y2Change(S, ccy, L.signal_instant || now, 20); if (y) c.push({ kind: 'rate', ccy, bp: y.bp, last: y.last, score: Math.min(50, Math.abs(y.bp) / 1.2) }); }
+  for (const ccy of CCYS) { const y = y2Change(S, ccy, L.signal_instant || now, 20); if (y) c.push({ kind: 'rate', ccy, ...y, score: Math.min(50, Math.abs(y.bp) / 1.2) }); }
   const seen = new Set(), best = c.filter(x => { const k = x.kind + x.ccy; if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => b.score - a.score)[0];
   if (!best || best.score < 35) return null;
   let lines;
@@ -185,7 +186,7 @@ function numberOfWeek(L, S, now) {
     `Il «valore reale» (calcolato dalla BIS) confronta la valuta con quelle dei partner commerciali, tenendo conto dell'inflazione. Una valuta ${best.pct <= 50 ? 'molto economica' : 'molto cara'} non cambia direzione da un giorno all'altro, ma col tempo questi estremi tendono a ridursi.`];
   else if (best.kind === 'cot') lines = [`🔢 Il numero della settimana: ${best.pct}°`, '', `I grandi speculatori sono ${best.pct >= 50 ? 'comprati' : 'venduti'} ${sul(best.ccy)} come raramente negli ultimi ${best.yrs} anni: ${best.pct}° percentile.`, '',
     `È il dato settimanale della CFTC sui futures di Chicago. Quando il posizionamento è così estremo, chi doveva ${best.pct >= 50 ? 'comprare' : 'vendere'} lo ha già fatto: una sorpresa contraria può far muovere la valuta in fretta nel verso opposto.`];
-  else lines = [`🔢 Il numero della settimana: ${best.bp > 0 ? '+' : '−'}${it((Math.abs(best.bp) / 100).toFixed(2))} punti`, '', `È quanto si è mosso in un mese il rendimento dei titoli di Stato a 2 anni ${AREA[best.ccy]}, ora al ${it(best.last.toFixed(2))}%.`, '',
+  else lines = [`🔢 Il numero della settimana: ${best.bp > 0 ? '+' : '−'}${it((Math.abs(best.bp) / 100).toFixed(2))} punti percentuali`, '', `Tra il ${dmy(best.from)} e il ${dmy(best.d)} si è mosso così il rendimento dei titoli di Stato a 2 anni ${AREA[best.ccy]}, ora al ${it(best.last.toFixed(2))}%.`, '',
     `Il 2 anni riflette i tassi che il mercato si aspetta dalla ${BANK[best.ccy]} nei prossimi due anni: un movimento così ampio di solito ${best.bp > 0 ? 'sostiene ' + curName(best.ccy) : 'pesa ' + sul(best.ccy)}.`];
   return post('numero', 'Il numero della settimana', 'metà settimana', lines);
 }
@@ -205,7 +206,7 @@ function lesson(L, S, now) {
   const cotX = Object.values(L.cot || {}).sort((a, b) => Math.abs(b.percentile - 50) - Math.abs(a.percentile - 50))[0];
   const L0 = [
     ['Perché i tassi muovono le valute', [`I capitali vanno dove rendono di più. Se i tassi di un paese salgono, o il mercato si aspetta che salgano, comprare quella valuta diventa più conveniente e di solito si rafforza.`,
-      us && jp ? `Esempio di oggi: il titolo di Stato USA a 2 anni rende il ${it(us.last.toFixed(2))}%, quello giapponese il ${it(jp.last.toFixed(2))}%. Questa differenza è uno dei motivi per cui lo yen resta debole contro il dollaro.` : '']],
+      us && jp && us.d === jp.d ? `Al ${dmy(us.d)} il titolo di Stato USA a 2 anni rende il ${it(us.last.toFixed(2))}%, quello giapponese il ${it(jp.last.toFixed(2))}%. Quanto di questa differenza è già scontato dal cambio?` : '']],
     ['Cos\'è il COT', [`Ogni venerdì la CFTC americana pubblica quante posizioni hanno i grandi speculatori sui futures delle valute, aggiornate al martedì. Non dice dove andrà il prezzo, ma quanto il mercato è già sbilanciato da una parte.`,
       cotX ? `Esempio di oggi: ${sul(cotX.ccy)} sono al ${cotX.percentile}° percentile degli ultimi 3 anni, cioè ${cotX.percentile >= 50 ? 'molto comprati' : 'molto venduti'}.` : '']],
     ['Il VIX, il termometro della paura', [`Il VIX misura quanto il mercato si aspetta che la borsa americana oscilli nel prossimo mese. Quando sale, gli investitori cercano rifugio e di solito si rafforzano yen, franco svizzero e dollaro; quando scende, guadagnano le valute più legate alla crescita, come il dollaro australiano.`,
@@ -233,7 +234,7 @@ function monthRecap(L, S, now) {
   const dec = (S.cbTone || []).filter(x => x.date?.slice(0, 7) === m && x.doc === 'decisione');
   if (dec.length) lines.push('', '🏦 Le banche centrali del mese:', ...dec.map(x => `• ${BANK[x.ccy] || x.cb}: ${x.decision_bp > 0 ? `rialzo di ${it((x.decision_bp / 100).toFixed(2))} punti` : x.decision_bp < 0 ? `taglio di ${it((-x.decision_bp / 100).toFixed(2))} punti` : 'tassi fermi'}`));
   const n = P.dates.length - base - 1, rates = CCYS.map(c => ({ c, ...y2Change(S, c, now, Math.max(1, n)) })).filter(x => x.bp != null).sort((a, b) => Math.abs(b.bp) - Math.abs(a.bp)).slice(0, 2);
-  if (rates.length) lines.push('', `📈 Tassi: il movimento più ampio è ${AREA[rates[0].c]} (${rates[0].bp > 0 ? '+' : '−'}${it((Math.abs(rates[0].bp) / 100).toFixed(2))} punti sul 2 anni)${rates[1] ? `, poi ${AREA[rates[1].c]} (${rates[1].bp > 0 ? '+' : '−'}${it((Math.abs(rates[1].bp) / 100).toFixed(2))})` : ''}.`);
+  if (rates.length) lines.push('', '📈 Rendimenti dei titoli di Stato a 2 anni', ...rates.map(x => `• ${cap(AREA[x.c])} ${num(x.bp,0)} punti base tra il ${dmy(x.from)} e il ${dmy(x.d)}.`));
   return post('mese', `Il mese sul Forex: ${mese}`, 'ultimo giorno del mese', lines);
 }
 

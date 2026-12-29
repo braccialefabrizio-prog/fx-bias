@@ -21,7 +21,7 @@ export function telegramPage(T) {
       <canvas id="tg-canvas" width="1080" height="1080" class="tg-canvas" aria-label="Anteprima del grafico della forza delle valute"></canvas>
       <div class="tdrow"><button class="btn" id="tg-png" type="button">Scarica PNG</button><span class="small mut">Formato quadrato 1080×1080, adatto a Telegram.</span></div>
     </div>` : ''}
-    ${why ? `<div class="blk"><h2>Grafico: perché si muove</h2>
+    ${why ? `<div class="blk"><h2>Cambio e rendimenti</h2>
       <p class="small">Il cambio a confronto con la differenza tra i tassi a 2 anni dei due paesi, ultime 60 sedute. Proposta automatica: la coppia in cui i due si muovono più insieme.</p>
       <div class="seg" id="tg-why">${Object.entries(why.pairs).map(([k, v]) => `<button data-p="${k}" class="${k === why.best ? 'on' : ''}">${k.slice(0, 3)}/${k.slice(3)} <span class="mut">${v.corr.toFixed(2).replace('.', ',')}</span></button>`).join('')}</div>
       <canvas id="tg-why-canvas" width="1080" height="1080" class="tg-canvas" aria-label="Anteprima del grafico cambio contro tassi"></canvas>
@@ -75,7 +75,7 @@ function drawWhy(cv, T, pair) {
   const B = pair.slice(0, 3), Q = pair.slice(3);
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
   g.fillStyle = ORANGE; g.fillRect(0, 0, W, 150);
-  g.fillStyle = '#ffffff'; g.font = '700 54px Inter, Arial, sans-serif'; g.textAlign = 'left'; g.fillText(`Perché si muove ${B}/${Q}`, 60, 92);
+  g.fillStyle = '#ffffff'; g.font = '700 54px Inter, Arial, sans-serif'; g.textAlign = 'left'; g.fillText(`${B}/${Q} e rendimenti`, 60, 92);
   g.font = '400 30px Inter, Arial, sans-serif'; g.fillText(`Cambio e differenza dei tassi a 2 anni · ultime ${n} sedute`, 60, 132);
   g.textAlign = 'right'; g.font = '700 34px Inter, Arial, sans-serif'; g.fillText('Easy Finance', W - 60, 92);
   const l = 120, r = 120, t = 230, b = 900, x = i => l + (W - l - r) * (n > 1 ? i / (n - 1) : 0);

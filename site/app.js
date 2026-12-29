@@ -5,7 +5,7 @@ import { esc, rome, dIt, fmtPair } from './format.js';
 import { briefingPage, pairBriefings, scenarioText } from './briefing.js?v=desk1';
 import { SPECS, detectType, validate, templateCsv } from './importspec.js';
 import { profilesPage, bindProfiles } from './profiles.js?v=prof1';
-import { telegramPage, bindTelegram } from './telegram.js?v=tg2';
+import { telegramPage, bindTelegram } from './telegram.js?v=tg3';
 
 const $ = s => document.querySelector(s);
 const sg = (v, d = 1, u = '') => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + u;
@@ -55,13 +55,13 @@ function mobileLabels(root) {
   }
 }
 
-let resizeChart;
+let resizeChart, redazione;
 let renderVersion = 0;
 async function route(keepPosition = false) {
   const version = ++renderVersion;
   const hash = location.hash.slice(1) || 'classifica';
   const pairRoute = /^([A-Z]{6})(?:\/(\d+))?$/.exec(hash);
-  const h = pairRoute ? pairRoute[1] : ['classifica','amt','profili','telegram','watchlist','ricerca','briefing','idee','fonti','banche','validazione','import'].includes(hash) ? hash : 'classifica';
+  const h = pairRoute ? pairRoute[1] : /^redazione(?:\/[\w-]+)?$/.test(hash) ? 'redazione' : ['classifica','amt','profili','telegram','watchlist','ricerca','briefing','idee','fonti','banche','validazione','import'].includes(hash) ? hash : 'classifica';
   const nav = pairRoute ? (pairRoute[2] ? 'briefing' : 'classifica') : h;
   document.querySelectorAll('#nav a:not(.brand)').forEach(a => {
     if (a.getAttribute('href') === '#' + nav) a.setAttribute('aria-current', 'page');
@@ -76,11 +76,18 @@ async function route(keepPosition = false) {
   const openPanels=keepPosition ? [...m.querySelectorAll('details[id][open]')].map(el=>el.id) : [];
   m.setAttribute('aria-busy','true');
   try {
-    const L = await get('data/latest.json');
+    const L = await get('data/latest.json').catch(error=>{
+      if(h!=='redazione') throw error;
+      return {as_of:null,model:{version:'Desk in aggiornamento'}};
+    });
     let html;
     if (pairRoute) html = await viewPair(h, L, pairRoute[2]);
     else if (h === 'amt') html = `<section class="band">${desk(L,true,selectedPairs.amt)}</section>`;
     else if (h === 'profili') html = profilesPage(await get('data/profiles.json').catch(() => null));
+    else if (h === 'redazione') {
+      [redazione] = await Promise.all([import('./redazione.js?v=1'),get('data/telegram.json').catch(()=>null),get('data/redazione.json').catch(()=>null)]);
+      html='<section class="band ef" id="ef-room" aria-label="Redazione Easy Finance"></section>';
+    }
     else if (h === 'telegram') html = telegramPage(await get('data/telegram.json').catch(() => null));
     else if (h === 'watchlist') html = watchPage(L,state.watchH,state.watchGroup,state.watchCCY);
     else if (h === 'ricerca') html = researchPage(await get('data/research.json'),state.watchH,state.sample,L);
@@ -92,7 +99,8 @@ async function route(keepPosition = false) {
     else if (h === 'import') html = viewImport();
     else html = viewRanking(L);
     if (version !== renderVersion) return;
-    $('#stamp').innerHTML = editionStamp(L);
+    redazione?.stopRedazione();
+    $('#stamp').innerHTML = L.as_of ? editionStamp(L) : 'Desk in aggiornamento';
     $('#version').textContent = ' · ' + L.model.version + ' · Aggiornato ' + rome(L.generated_at);
     document.title = (pairRoute ? fmtPair(h) : current?.textContent || 'Desk') + ' · Bias FX G10 | Easy Finance';
     resizeChart?.disconnect();
@@ -116,6 +124,7 @@ async function route(keepPosition = false) {
 }
 let checkingEdition = false;
 async function refreshEdition() {
+  if (location.hash.startsWith('#redazione') && document.activeElement.matches('textarea,input')) return;
   if (document.hidden || checkingEdition || location.hash === '#import') return;
   checkingEdition = true;
   try {
@@ -448,6 +457,10 @@ function after(h, L) {
   if (/^[A-Z]{6}$/.test(h)) drawChart(cache[`data/pairs/${h}.json`]);
   if (h === 'classifica') renderChanges();
   if (h === 'profili') bindProfiles(cache['data/profiles.json']);
+  if (h === 'redazione') {
+    redazione.bindRedazione($('#ef-room'),cache['data/telegram.json'],cache['data/redazione.json'],location.hash.split('/')[1]);
+    return;
+  }
   if (h === 'telegram') bindTelegram(cache['data/telegram.json']);
   bindDesk(L,selectedPairs);
   for (const button of document.querySelectorAll('.bank-toggle')) {
