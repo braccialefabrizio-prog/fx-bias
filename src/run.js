@@ -267,9 +267,9 @@ export async function main() {
   }
   const latestOut = { generated_at: now, as_of: R.asOf, month_end: R.month_end || null, surprise: R.surprise || null, terms_of_trade: R.terms_of_trade || null, cb_tone: R.cb_tone || null, signal_instant: R.signalInstant, briefing: briefing.schedule, coverage, model: { version: cfg.version, grid_costs_estimated: !!cfg.costs, horizons: cfg.horizons, volWindow: cfg.volWindow, minVolObs: cfg.minVolObs, thresholds: cfg.thresholds, allowProxy: cfg.rateMethods.allowProxy }, demo: args.has('--demo'), intraday: intraday || delay<0, rows, cot: R.cot, uor: R.uor };
   writeJson(path.join(OUT, 'latest.json'), latestOut);
-  try { writeJson(path.join(OUT, 'telegram.json'), buildTelegram(latestOut, S, { now })); } catch (e) { console.warn('Bozze Telegram non generate:', e.message); }
   for (const c of R.cards) writeJson(path.join(OUT, 'pairs', c.pair + '.json'), { generated_at: now, as_of: R.asOf, model_version: cfg.version, demo: args.has('--demo'), ...c, bank_layer: BL.pairs[c.pair] });
   writeJson(path.join(OUT, 'banks.json'), { generated_at: now, as_of: BL.as_of, count: BL.count, banks: BL.banks, currencies: BL.currencies, horizons: HORIZONS, export: loadBankViewsMeta() });
+  try { writeJson(path.join(OUT, 'telegram.json'), buildTelegram(latestOut, S, { now, banks: BL.currencies })); } catch (e) { console.warn('Bozze Telegram non generate:', e.message); }
   if (CAL) writeJson(path.join(OUT, 'calibration.json'), { ...CAL, live: { ...CAL.live, wP: undefined, wR: undefined } });
   else writeJson(path.join(OUT,'calibration.json'), {unavailable:true});
   writeJson(path.join(OUT, 'backtest.json'), { ...BT, signals: undefined, demo: args.has('--demo') });

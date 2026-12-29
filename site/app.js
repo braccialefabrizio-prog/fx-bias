@@ -5,7 +5,7 @@ import { esc, rome, dIt, fmtPair } from './format.js';
 import { briefingPage, pairBriefings, scenarioText } from './briefing.js?v=desk1';
 import { SPECS, detectType, validate, templateCsv } from './importspec.js';
 import { profilesPage, bindProfiles } from './profiles.js?v=prof1';
-import { telegramPage, bindTelegram } from './telegram.js?v=tg1';
+import { telegramPage, bindTelegram } from './telegram.js?v=tg2';
 
 const $ = s => document.querySelector(s);
 const sg = (v, d = 1, u = '') => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d) + u;

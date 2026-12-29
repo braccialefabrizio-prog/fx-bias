@@ -169,3 +169,4 @@
 /* pagina Telegram */
 .tg-text{width:100%;min-height:320px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif;resize:vertical;margin:8px 0}
 .tg-canvas{width:100%;max-width:540px;height:auto;display:block;border:1px solid var(--line);border-radius:8px;margin:8px 0}
+.tg-index{margin:4px 0 12px;line-height:2}.tg-index a{white-space:nowrap}
