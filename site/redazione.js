@@ -41,10 +41,19 @@ function links(s){
   const note=s.g.it||s.g.refs[0]?.source==='BBC'||s.g.primary?'<p>'+esc(s.g.title)+'</p>':'';
   return '<div class="ef-links">'+items.join(' ')+'</div>'+note;
 }
+const collected=f=>f?.collected_at||f?.generated_at;
+const ageMinutes=f=>Math.max(0,Math.floor((Date.now()-Date.parse(collected(f)))/60000));
+function lagNote(f){
+  const age=ageMinutes(f);
+  if(!f||!(age>=45))return '';
+  const late=age<60?age+' min':Math.floor(age/60)+' h '+(age%60)+' min';
+  return '<div class="ef-warn">Ultima raccolta '+late+' fa. GitHub può ritardare gli avvii. Il pulsante «Aggiorna» ricarica l’ultima edizione pubblicata. '+
+    '<a href="https://github.com/braccialefabrizio-prog/fx-bias/actions/workflows/redazione.yml" target="_blank" rel="noopener noreferrer">Controlla la raccolta su GitHub ↗</a></div>';
+}
 function feedStatus(f){
   if(!f)return 'Flussi non disponibili';
   const n=f.sources.filter(f=>f.ok).length;
-  return (Date.now()-Date.parse(f.generated_at)>60*60000?'Copia di oltre un’ora fa · ':'')+rome(f.generated_at)+' · '+n+'/'+f.sources.length+' flussi';
+  return rome(collected(f))+' · '+n+'/'+f.sources.length+' flussi';
 }
 function health(f){
   if(!f)return '';
@@ -99,7 +108,7 @@ export function bindRedazione(node,T,initial,deepLink){
   };
   const variant=s=>s.ai?e.notes[s.id]?.ai:e.notes[s.id];
   const reviewed=s=>e.review[s.id]===s.version;
-  const dataVersion=s=>s.availableAI?newsStory(s.g,feed?.markets||initial?.markets||{},true).version:s.version;
+  const dataVersion=s=>s.availableAI&&!s.ai?newsStory(s.g,feed?.markets||initial?.markets||{},true).version:s.version;
   const changed=s=>e.archive[s.id]&&e.archive[s.id].version!==dataVersion(s);
   const timeBox=()=>'<small>Ora di Roma · '+esc(feedStatus(feed))+'</small>';
   const nowLink=()=>'<a href="#telegram">Archivio Telegram ↗</a>';
@@ -131,7 +140,7 @@ export function bindRedazione(node,T,initial,deepLink){
     node.innerHTML='<header class="ef-header"><div><div class="ef-label">EASY FINANCE &nbsp; / &nbsp; CONTENUTI</div><h1>Redazione<span>.</span></h1>'+
       '<p>Notizie, letture IA e riscontri del desk FX.</p></div><div class="ef-side"><div>'+timeBox()+' '+btn('refresh','Aggiorna')+'</div>'+
       '<div>'+nowLink()+' '+health(feed)+'</div></div></header>'+
-      '<p id="ef-alert" role="status"></p>'+
+      '<div id="ef-lag">'+lagNote(feed)+'</div><p id="ef-alert" role="status"></p>'+
       '<div class="ef-columns"><aside><div class="ef-top">'+tabs('section',['Notizie','Rubriche','Da riprendere'],session.section)+
       editorialStatus(stories,session.section,session.onlyAI,feed)+
       '<input id="ef-search" type="search" placeholder="Cerca una storia o una valuta" aria-label="Cerca" value="'+esc(session.search)+'">'+
@@ -196,6 +205,7 @@ export function bindRedazione(node,T,initial,deepLink){
   const result=m=>{if(q('#ef-alert'))q('#ef-alert').textContent=m;};
   async function refresh(manual=false){
     if(!active||requesting||!node.isConnected)return;
+    if(q('#ef-lag'))q('#ef-lag').innerHTML=lagNote(feed);
     requesting=true;
     try{
       const data=newFeed||await read(feedURL);

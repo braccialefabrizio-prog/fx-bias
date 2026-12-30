@@ -90,12 +90,13 @@ const topics=[
   ['Macroeconomia',/inflazion|inflation|payrolls?|\b(pce|cpi|pil|gdp|pmi|ism|ppi|nfp)\b|disoccupazion|unemployment|occupazione usa|retail sales|recession|vendite al dettaglio|debito pubblico|shutdown|deficit/],
   ['Mercati',/nasdaq|wall street|yen\b|sterlina|euro dollaro|\bdollaro\b|\bgold price|oro (?:sale|scende|record|in calo)|treasur(?:y|ies)|bond yields|titoli di stato|spread btp|s p 500|borse\b|dow jones|default bancario|bank run|crisi bancaria|bitcoin/]
 ];
+const metaphor=/opposizion\w* all attacco|all attacco (?:del governo|della maggioranza)|attacco (?:politico|verbale|in parlamento|della maggioranza)|attaccante|contro il governo|military strike in films/;
 const exclude=/attacco (?:di panico|cardiaco)|campionat|champions league|calciatore|calcio|serie a\b|partita di|sciopero|workers? strike|football|sportiv|military strike in films/;
 const policy=/monetary policy|fomc|bank rate|overnight rate|policy rate|interest rate decision|economic outlook|outlook for economic|summary of opinions|press conference|governor|inflation|lagarde|exchange rate|rate statement|cash rate|taux directeur/;
 
 export function classify(item) {
   const t=fold(item.title);
-  if(exclude.test(t))return null;
+  if(exclude.test(t)||metaphor.test(t))return null;
   let topic=topics.find(([,re])=>re.test(t))?.[0];
   if(item.ccy){
     if(!policy.test(t)&&!['Macroeconomia','Banche centrali'].includes(topic))return null;
@@ -124,7 +125,7 @@ function compatible(group,row,c) {
 }
 
 export function groupNews(rows,previous=[],now=Date.now()) {
-  const groups=structuredClone(previous).filter(g=>Date.parse(g.at)<=now && (g.caseStudy||now-Date.parse(g.at)<7*24*H));
+  const groups=structuredClone(previous).filter(g=>!metaphor.test(fold(g.title))&&Date.parse(g.at)<=now && (g.caseStudy||now-Date.parse(g.at)<7*24*H));
   const known=new Set(groups.flatMap(g=>g.refs.map(r=>r.url)));
   for(const row of [...rows].sort((a,b)=>a.at.localeCompare(b.at))){
     const c=classify(row);

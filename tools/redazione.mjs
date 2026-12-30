@@ -53,7 +53,7 @@ export async function collect({previous=null,calendar=[],latest=null,queue=[],no
     }catch{missing.push(id);}
   });
   measure(groups,quotes,calendar,now);
-  const edition={version:1, generated_at:new Date(now).toISOString(), markets:MARKETS,
+  const edition={version:1,collected_at:new Date(now).toISOString(), generated_at:new Date(now).toISOString(), markets:MARKETS,
     sources:health.sort((a,b)=>a.url.localeCompare(b.url)),missing:missing.sort(),groups};
   queue.push(...planEdition(edition,latest,rows,now));
   return edition;

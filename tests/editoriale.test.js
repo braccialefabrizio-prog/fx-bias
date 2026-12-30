@@ -99,3 +99,26 @@ test('confronto su finestre comuni, segno di USD/CAD e unità uguali',()=>{
   g.windows[120].moves.usdcad=-.3;
   assert.match(comparison(g),/2 ore.*rafforzato/);
 });
+
+test('un attacco politico non genera una scheda su un conflitto militare',()=>{
+  const misleading={...row,title:"Manovra, maggioranza soddisfatta e opposizioni all'attacco"};
+  assert.equal(groupNews([misleading],[],now).length,0);
+  const old=build().groups[0];
+  assert.equal(groupNews([],[{...old,title:misleading.title}],now).length,0);
+});
+test('revisione dell’archivio e introduzioni diverse per uno stesso tema',async()=>{
+  const f=await article(), g=f.groups[0];
+  g.ai.copy.lettura='Se il panico per un scontro si intensifichesse, gli investitori potrebbero cercare rifugio nello yen.';
+  assert.equal(planEdition(f,latest,[row],now).length,1);assert.equal(g.ai,undefined);
+  const b={...row,url:row.url+'2',title:'Raid russi in Ucraina',at:'2026-03-19T13:02:00Z'};
+  const two={groups:groupNews([row,b],[],now)},tasks=planEdition(two,latest,[row,b],now);
+  await editEdition(two,tasks,async()=>({domanda:'La ricerca di protezione è visibile sullo yen?',lettura:'Se le tensioni aumentassero, chi cerca protezione potrebbe orientarsi verso lo yen.'}),{now:()=>now});
+  const hooks=two.groups.map(x=>x.ai.copy.domanda);
+  assert.equal(new Set(hooks).size,2);
+  assert.equal(planEdition(two,latest,[row,b],now).length,0);
+  assert.deepEqual(two.groups.map(x=>x.ai.copy.domanda),hooks);
+});
+test('recupera più storie dopo una pausa e conserva il limite di carico',()=>{
+  const f={groups:Array.from({length:20},(_,i)=>({...build().groups[0],id:String(i)}))};
+  assert.equal(planEdition(f,latest,[row],now).length,12);assert.equal(f.editorial.queued,20);
+});
