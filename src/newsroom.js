@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 const MIN=60_000, H=60*MIN;
 const iso = t=>new Date(t).toISOString();
 const idOf = url=>createHash('sha256').update(url).digest('hex').slice(0,16);
+import {subject} from '../site/temi.js';
 export const FEEDS = [
   ['RaiNews','https://www.rainews.it/rss/esteri'],
   ['RaiNews','https://www.rainews.it/rss/economiaefinanza'],
@@ -14,6 +15,10 @@ export const FEEDS = [
   ['Il Sole 24 Ore','https://www.ilsole24ore.com/rss/economia.xml'],
   ['BBC','https://feeds.bbci.co.uk/news/world/rss.xml'],
   ['BBC','https://feeds.bbci.co.uk/news/business/rss.xml'],
+  ['Euronews','https://it.euronews.com/rss?level=theme&name=business'],
+  ['ANSA','https://www.ansa.it/sito/notizie/economia/economia_rss.xml'],
+  ['FinanzaOnline','https://www.finanzaonline.com/feed'],
+  ['Wall Street Italia','https://www.wallstreetitalia.com/feed/'],
   ['Fed','https://www.federalreserve.gov/feeds/press_monetary.xml','USD'],
   ['BCE','https://www.ecb.europa.eu/rss/press.html','EUR'],
   ['Bank of England','https://www.bankofengland.co.uk/rss/news','GBP'],
@@ -84,8 +89,8 @@ const regions=[
 ];
 const topics=[
   ['Energia',/hormuz|petrolier|greggio|petrolio|\bbrent\b|\bwti\b|\boil\b|\bopec|gas naturale|gasdotto|tankers?|oilfield|suez|gas prices|raffiner/],
-  ['Geopolitica',/attacc[oh]|\battacks?\b|missil|raid\b|bombard|bombing|air ?strike|strikes?\b|invasion|tregua|cessate il fuoco|ceasefire|bloc[cak]\w* naval|naval blockade|operazione militare|escalation|embargo|pace in ucraina|peace deal/],
-  ['Commercio',/daz[i]o?|tariff|export control|sanzion|sanctions|stretta sui chip|chip curbs|restrizioni.*(?:chip|export)|guerra commerciale|trade (?:deal|war)|terre rare|rare earth/],
+  ['Geopolitica',/\battacc(?:o|hi)\b(?! informatic| hacker| cyber)|\battacks?\b|missil|raid\b|bombard|bombing|air ?strike|strikes?\b|invasion|tregua|cessate il fuoco|ceasefire|bloc[cak]\w* naval|naval blockade|operazione militare|escalation|embargo|pace in ucraina|peace deal/],
+  ['Commercio',/\bdazi(?:o)?\b|tariff|export control|sanzion|sanctions|stretta sui chip|chip curbs|restrizioni.*(?:chip|export)|guerra commerciale|trade (?:deal|war)|terre rare|rare earth/],
   ['Banche centrali',/federal reserve|\b(fed|fomc|bce|ecb|boe|boj|rbnz|rba|snb|bns)\b|bank of (?:england|canada|japan)|christine lagarde|central bank|banca centrale|tassi (?:di interesse|d interesse)|intervent\w*.*yen/],
   ['Macroeconomia',/inflazion|inflation|payrolls?|\b(pce|cpi|pil|gdp|pmi|ism|ppi|nfp)\b|disoccupazion|unemployment|occupazione usa|retail sales|recession|vendite al dettaglio|debito pubblico|shutdown|deficit/],
   ['Mercati',/nasdaq|wall street|yen\b|sterlina|euro dollaro|\bdollaro\b|\bgold price|oro (?:sale|scende|record|in calo)|treasur(?:y|ies)|bond yields|titoli di stato|spread btp|s p 500|borse\b|dow jones|default bancario|bank run|crisi bancaria|bitcoin/]
@@ -96,12 +101,13 @@ const policy=/monetary policy|fomc|bank rate|overnight rate|policy rate|interest
 
 export function classify(item) {
   const t=fold(item.title);
-  if(exclude.test(t)||metaphor.test(t))return null;
-  let topic=topics.find(([,re])=>re.test(t))?.[0];
+  if(exclude.test(t)||metaphor.test(t)||/buy e sell|raccomandazioni sui principali titoli/.test(t))return null;
+  let topic=/cyber ?attac|attacc(?:o|hi) (?:informatic|hacker)/.test(t)?'Mercati':topics.find(([,re])=>re.test(t))?.[0];
   if(item.ccy){
     if(!policy.test(t)&&!['Macroeconomia','Banche centrali'].includes(topic))return null;
     topic='Banche centrali';
   }
+  if(!topic&&subject(t))topic='Mercati';
   if(!topic)return null;
   const area=item.ccy?item.source:(regions.find(([,re])=>re.test(t))?.[0]||'');
   const tags=t.split(' ').filter(k=>k.length>4&&!/^(della|delle|sulla|dello|degli|nella|dalla|after|about|their|could|perche|prima|dopo|contro|nuova|mondo|conferenza)$/.test(k));

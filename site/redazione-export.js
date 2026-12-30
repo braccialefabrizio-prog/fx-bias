@@ -1,4 +1,7 @@
-import {day,clock,percent,duration,periods,urlOK} from './redazione-model.js?v=ia1';
+import {ranking} from './sofia.js';
+import {linePath} from './grafici.js';
+import {lineValues,signed,num} from './articoli.js';
+import {day,clock,percent,duration,periods,urlOK} from './redazione-model.js?v=giornale1';
 
 const ink='#101215', paper='#faf8f2',orange='#ff772e', dark='#b54008';
 const sans='Inter, Arial, sans-serif', serif='Georgia, "Times New Roman", serif', mono='monospace';
@@ -49,7 +52,37 @@ function mast(g,x,y,w,fg,mark){
   line(g,'Easy Finance',x+77,y+44,39,fg,true);
   line(g,mark,x+w,y+42,26,fg,false,mono,'right',w-349);
 }
+// Riduzione statica per la newsletter e le card. Nell’articolo il lettore cambia la finestra.
+function storyChart(g,s,x,y,w,h,fg,mut,ac){
+  const c=s.article.chart;
+  if(c.type==='line'){
+    const rows=lineValues(c.points,20,c.rate);
+    const {path}=linePath(rows,w,h-66,8);
+    const last=rows.at(-1);
+    c.names.forEach((name,j)=>{
+      const color=j?fg:ac;
+      const label=name+'  '+(c.rate?signed(last[j+1],1)+' pb':percent(last[j+1]));
+      line(g,label,x+j*w/2,y+34,30,color,true,sans,'left',w*.47);
+      g.save();g.translate(x,y+57);g.strokeStyle=color;g.lineWidth=5;g.stroke(new Path2D(path(j+1)));g.restore();
+    });
+    return;
+  }
+  const macro=c.type==='macro';
+  const all=c.type==='sofia'?ranking(true).filter(r=>['Sofia','Budapest','Bucarest','Wall Street','Milano'].includes(r.name)).map(r=>[r.name,r.value]):
+    macro?c.rows:(c.windows.find(d=>d.m===c.defaultFrame)||c.windows.at(-1)).rows;
+  const rows=all.slice(0,5),mx=Math.max(.001,...rows.map(([,v])=>Math.abs(v)));
+  const step=Math.min(78,h/rows.length),mid=x+.53*w;
+  rect(g,mid,y,2,step*rows.length,mut);
+  rows.forEach(([label,v],i)=>{
+    const cy=y+step*(i+.5),bw=w*.225*v/mx;
+    line(g,label,x,cy+11,31,fg,true,sans,'left',w*.27);
+    rect(g,mid+Math.min(bw,0),cy-9,Math.abs(bw),18,v>0?ac:mut);
+    line(g,macro?num(v)+'%':percent(v),x+w,cy+11,32,v>0?ac:fg,true,mono,'right',w*.22);
+  });
+}
+
 function graph(g,s,frame,x,y,w,h,fg,mut,ac) {
+  if(s.article?.chart)return storyChart(g,s,x,y,w,h,fg,mut,ac);
   const idx=periods.indexOf(frame);
   const series=s.rows.filter(r=>Number.isFinite(r.values[idx])).slice(0,5);
   if(!series.length)return;
@@ -126,17 +159,26 @@ export function letter(s,text) {
   for(let i=0;i<paras.length;i++){
     const p=paras[i],links=p.split(/\n/).map(urlOK).filter(Boolean);
     const isTitle=i===0||p===s.title;
-    const part=links.length?'Fonti consultabili   /   '+[...new Set(links.map(l=>new URL(l).hostname.replace(/^www\./,'')))].join('   ·   '):p;
-    const sz=isTitle?58:links.length?29:36,lh=Math.ceil(sz*1.29);
-    const font=css(sz,isTitle||p.startsWith('La mia lettura'));
+    const subhead=s.article?.sections.some(([heading])=>heading===p);
+    const linkToChart=links.length===1&&s.article&&links[0]===s.links;
+    const part=linkToChart?'Apri il grafico dal collegamento a piè di pagina.':links.length?'Fonti consultabili   /   '+[...new Set(links.map(l=>new URL(l).hostname.replace(/^www\./,'')))].join('   ·   '):p;
+    const sz=isTitle?58:subhead?41:links.length?29:36,lh=Math.ceil(sz*1.29);
+    const font=css(sz,isTitle||subhead||p.startsWith('La mia lettura'),(isTitle||subhead)&&s.article?serif:sans);
     g.font=font;
     const lines=measure(g,part,940);
-    if(y+Math.min(3,lines.length)*lh>1470)next();
+    if(y+(subhead?lines.length+2:Math.min(3,lines.length))*lh>1470)next();
     for(const l of lines){
       if(y+lh>1470)next();
       g.font=font;g.fillStyle=links.length?dark:ink;g.fillText(l,70,y+sz,940);y+=lh;
     }
     y+=isTitle?33:22;
+    if(!graphed&&s.article?.chart&&i>=2){
+      if(y>1025)next();
+      rect(g,0,y,1080,395,ink);
+      line(g,s.chartTitle,70,y+58,30,paper,true,sans,'left',940);
+      storyChart(g,s,70,y+83,940,286,paper,'#bfc1c0',orange);
+      y+=423;graphed=true;
+    }
     if(!graphed&&s.window&&i>=1&&y<1050){
       rect(g,0,y,1080,400,ink);line(g,'Variazioni a '+duration(s.window)+'   /   Dukascopy',70,y+62,35,paper,true);
       graph(g,s,s.window,70,y+93,940,276,paper,'#bfc1c0',orange);
@@ -208,7 +250,7 @@ export async function editionZip(s,texts,cards) {
     }
   }
   files['Dietro-il-cambio.pdf']=await makePDF(letter(s,texts.Newsletter),s.refs);
-  files['Fonti.txt']=s.sourceLine+'\n'+s.links+'\n'+s.disclosure;
+  files['Fonti.txt']=(s.article?s.article.refs.map(([source,url])=>source+'\n'+url).join('\n')+'\n\n':'')+s.sourceLine+'\n'+s.links+'\n'+s.disclosure;
   if(s.ai)files['Note-redazione.txt']=['Bozza assistita da '+s.g.ai.model,'Lettura generata il '+s.g.ai.at,s.ai.domanda,s.ai.lettura,s.ai.verifica,s.evidence,s.desk?.full,'Verifica i riferimenti e il testo prima di condividere.'].filter(Boolean).join('\n\n');
   return pack(files);
 }

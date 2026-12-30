@@ -1,12 +1,28 @@
+import {bindJournal} from './giornale.js';
+import {articleStory,magazine} from './articoli.js';
 import {esc,rome} from './format.js';
-import {channels,day,clock,newsStory,deskStories,drafts,cards,urlOK,duration,percent,periods} from './redazione-model.js?v=ia1';
-import {draw,letter,editionZip,makePDF,save,savePng} from './redazione-export.js?v=ia1';
+import {channels,day,clock,newsStory,deskStories,drafts,cards,urlOK,duration,percent,periods} from './redazione-model.js?v=giornale1';
+import {draw,letter,editionZip,makePDF,save,savePng} from './redazione-export.js?v=giornale1';
 
 const feedURL='https://raw.githubusercontent.com/braccialefabrizio-prog/fx-bias/redazione-data/redazione.json';
+const archive=new Map();
+async function lookup(id){
+  if(!/^[a-zA-Z0-9_-]{1,140}$/.test(id))return;
+  if(archive.has(id))return archive.get(id);
+  try{
+    const r=await fetch(new URL('articoli/'+id+'.json',feedURL),{signal:AbortSignal.timeout(9000)});
+    if(!r.ok)return;
+    const a=await r.json();
+    if(a?.id===id&&Array.isArray(a.intro)&&Array.isArray(a.sections)&&Array.isArray(a.refs)&&
+      Array.isArray(a.tickers)&&Number.isFinite(Date.parse(a.at))&&typeof a.title==='string'){
+      archive.set(id,{...a,archived:true});return archive.get(id);
+    }
+  }catch{return;}
+}
 const storage='ef-redazione-v1';
 const empty={notes:{},review:{},archive:{}};
 let session={onlyAI:false,selected:'',channel:'Telegram',section:'Notizie',search:''},stop;
-let memory;
+let memory,latestFeed,checkedAt=0;
 function readState(){
   try{return memory??=JSON.parse(localStorage.getItem(storage))||structuredClone(empty);}
   catch{return memory??=structuredClone(empty);}
@@ -14,11 +30,15 @@ function readState(){
 const valid=f=>f?.version===1&&Number.isFinite(Date.parse(f.generated_at))&&f.markets&&Array.isArray(f.sources)&&
   Array.isArray(f.groups)&&f.groups.every(g=>g?.id&&typeof g.title==='string'&&Number.isFinite(Date.parse(g.at))&&
     g.windows&&Array.isArray(g.refs)&&g.refs.length&&g.refs.every(r=>typeof r?.source==='string'&&urlOK(r.url)));
-async function read(url){
+async function read(url,manual=false){
+  if(!manual&&latestFeed&&Date.now()-checkedAt<60000)return latestFeed;
   try{
     const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(10500)});
     if(!r.ok)return;
-    const f=await r.json();return valid(f)?f:null;
+    const f=await r.json();
+    if(!valid(f))return null;
+    if(!latestFeed||Date.parse(f.generated_at)>Date.parse(latestFeed.generated_at))latestFeed=f;
+    checkedAt=Date.now();return latestFeed;
   }catch{return;}
 }
 const hl=(text,more='')=>'<span class="ef-rubric '+more+'">'+esc(text)+'</span>';
@@ -36,10 +56,11 @@ function changes(s) {
     s.rows.slice(5).map(row).join('')+'<p>Variazione dal minuto chiuso alle '+esc(clock(s.date))+' di Roma, prima o in corrispondenza della pubblicazione indicata. L’ora del fatto e quella della prima notizia possono precederla. Prezzi bid M1 Dukascopy, inclusi strumenti su indici e materie prime. I puntini indicano una finestra in corso, il trattino un prezzo assente o non attendibile. Non si usano barre successive per riempire un vuoto.</p></details></div>';
 }
 function links(s){
+  if(s.article)return '<a href="#redazione/art-'+esc(s.article.id)+'">Leggi l’articolo e consulta le fonti →</a>';
   if(!s.g)return '<a href="#telegram">Apri le bozze Telegram e i grafici originali →</a>';
   const items=s.refs.filter(r=>urlOK(r.url)).map(r=>'<a href="'+esc(urlOK(r.url))+'" target="_blank" rel="noopener noreferrer" title="'+esc(r.at?rome(r.at):r.source)+'">'+esc(r.source)+' ↗</a>');
   const note=s.g.it||s.g.refs[0]?.source==='BBC'||s.g.primary?'<p>'+esc(s.g.title)+'</p>':'';
-  return '<div class="ef-links">'+items.join(' ')+'</div>'+note;
+  return '<div class="ef-links"><a href="#redazione/art-news-'+esc(s.id)+'">Leggi l’articolo →</a> '+items.join(' ')+'</div>'+note;
 }
 const collected=f=>f?.collected_at||f?.generated_at;
 const ageMinutes=f=>Math.max(0,Math.floor((Date.now()-Date.parse(collected(f)))/60000));
@@ -95,8 +116,15 @@ function editorialStatus(stories,section,view,feed){
 }
 
 export function stopRedazione(){stop?.();stop=null;}
-export function bindRedazione(node,T,initial,deepLink){
+export function bindRedazione(node,T,initial,deepLink,backup){
   stopRedazione();
+  initial=latestFeed||initial;
+  if(!deepLink||/^(art-|tema-)/.test(deepLink)){
+    stop=bindJournal(node,valid(initial)?initial:null,backup,deepLink,manual=>read(feedURL,manual),lookup);
+    return;
+  }
+  if(deepLink==='studio')deepLink=null;
+  const target=deepLink?.startsWith('post-')?deepLink.slice(5):'';
   const e=readState();
   let active=true,feed=valid(initial)?initial:null,stories=[],story,index=0,currentPages=[],requesting=false,newFeed,whenSaved='';
   const q=sel=>node.querySelector(sel);
@@ -111,17 +139,21 @@ export function bindRedazione(node,T,initial,deepLink){
   const dataVersion=s=>s.availableAI&&!s.ai?newsStory(s.g,feed?.markets||initial?.markets||{},true).version:s.version;
   const changed=s=>e.archive[s.id]&&e.archive[s.id].version!==dataVersion(s);
   const timeBox=()=>'<small>Ora di Roma · '+esc(feedStatus(feed))+'</small>';
-  const nowLink=()=>'<a href="#telegram">Archivio Telegram ↗</a>';
+  const nowLink=()=>'<a href="#redazione">← Prima pagina</a> &nbsp; <a href="#telegram">Archivio Telegram ↗</a>';
   function build(){
     const now=Date.now();
     const arr=(feed?.groups||[]).filter(g=>g.refs?.length&&g.at&&g.windows).slice().sort((a,b)=>priority(b,now)-priority(a,now));
     const example=initial?.groups?.find(g=>g.caseStudy);
     if(example&&!arr.some(g=>g.id===example.id))arr.push(example);
-    stories=[...arr.map(g=>newsStory(g,feed?.markets||initial?.markets||{},!e.notes[g.id]?.basic)),...deskStories(T)];
-    if(deepLink&&stories.some(s=>s.id===deepLink)){session.selected=deepLink;session.onlyAI=false;session.section=known().g?'Notizie':'Rubriche';deepLink=null;}
+    stories=[...arr.map(g=>newsStory(g,feed?.markets||initial?.markets||{},!e.notes[g.id]?.basic)),...deskStories(T),
+      ...magazine(feed,backup,target).map(articleStory)];
+    if(target&&archive.has(target)&&!stories.some(s=>s.id==='post-'+target))stories.push(articleStory(archive.get(target)));
+    if(deepLink&&stories.some(s=>s.id===deepLink)){session.selected=deepLink;session.onlyAI=false;session.section=known().g?'Notizie':known().article?'Articoli':'Rubriche';
+      if(known().article)session.channel='Newsletter';
+      session.search='';deepLink=null;}
   }
   function filtered(){
-    return stories.filter(s=>session.section==='Rubriche'?!s.g:session.section==='Da riprendere'?changed(s):!!s.g&&(!session.onlyAI||s.availableAI))
+    return stories.filter(s=>session.section==='Articoli'?!!s.article:session.section==='Rubriche'?!s.g&&!s.article:session.section==='Da riprendere'?changed(s):!!s.g&&(!session.onlyAI||s.availableAI))
       .filter(s=>[s.topic,s.g?.area,s.g?.title,s.title,s.base,s.desk?.pair,s.ai?.domanda,s.original?.text,...s.rows.filter(r=>r.values.some(Number.isFinite)).map(r=>r.label)].join(' ').toLowerCase().includes(session.search.trim().toLowerCase()));
   }
   function renderList(){
@@ -134,14 +166,15 @@ export function bindRedazione(node,T,initial,deepLink){
   }
   function render(){
     build();
+    if(target&&deepLink){node.innerHTML='<p id="ef-alert">Cerco l’articolo nell’ultima edizione…</p><a href="#redazione">← Prima pagina</a>';return;}
     if(!known())session.selected=filtered()[0]?.id;
     story=known();
     const old=Object.entries(e.archive).sort((a,b)=>b[1].at.localeCompare(a[1].at));
-    node.innerHTML='<header class="ef-header"><div><div class="ef-label">EASY FINANCE &nbsp; / &nbsp; CONTENUTI</div><h1>Redazione<span>.</span></h1>'+
+    node.innerHTML='<header class="ef-header"><div><div class="ef-label">EASY FINANCE &nbsp; / &nbsp; CONTENUTI</div><h1>Studio contenuti<span>.</span></h1>'+
       '<p>Notizie, letture IA e riscontri del desk FX.</p></div><div class="ef-side"><div>'+timeBox()+' '+btn('refresh','Aggiorna')+'</div>'+
       '<div>'+nowLink()+' '+health(feed)+'</div></div></header>'+
       '<div id="ef-lag">'+lagNote(feed)+'</div><p id="ef-alert" role="status"></p>'+
-      '<div class="ef-columns"><aside><div class="ef-top">'+tabs('section',['Notizie','Rubriche','Da riprendere'],session.section)+
+      '<div class="ef-columns"><aside><div class="ef-top">'+tabs('section',['Notizie','Articoli','Rubriche','Da riprendere'],session.section)+
       editorialStatus(stories,session.section,session.onlyAI,feed)+
       '<input id="ef-search" type="search" placeholder="Cerca una storia o una valuta" aria-label="Cerca" value="'+esc(session.search)+'">'+
       '<div class="ef-guide">'+(stories.some(s=>s.g?.caseStudy)?btn('guide','Caso guida · USA e Cuba ↗'):'')+
@@ -208,7 +241,7 @@ export function bindRedazione(node,T,initial,deepLink){
     if(q('#ef-lag'))q('#ef-lag').innerHTML=lagNote(feed);
     requesting=true;
     try{
-      const data=newFeed||await read(feedURL);
+      const data=newFeed||await read(feedURL,manual);
       if(!active||!node.isConnected)return;
       if(data&&(!feed||Date.parse(data.generated_at)>Date.parse(feed.generated_at))){
         if(!manual&&((node.contains(document.activeElement)&&document.activeElement.matches('textarea,input'))||
@@ -218,7 +251,11 @@ export function bindRedazione(node,T,initial,deepLink){
         newFeed=null;feed=data;render();result('Notizie aggiornate. Le tue copie salvate rimangono nell’archivio locale.');
       }else if(!data)result('Flusso rapido non raggiungibile. '+(feed?'Mostro l’edizione del '+rome(feed.generated_at)+'.':'Le rubriche del desk restano disponibili.'));
       else if(manual)result('Stai leggendo l’ultima edizione disponibile.');
-    }finally{requesting=false;}
+    }finally{
+      if(active&&target&&deepLink&&await lookup(target)&&active)render();
+      if(active&&target&&deepLink)result('Articolo non trovato nell’edizione disponibile. Riapri la prima pagina per scegliere un altro articolo.');
+      requesting=false;
+    }
   }
   node.oninput=ev=>{
     const t=ev.target;

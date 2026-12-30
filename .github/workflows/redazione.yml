@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['src/newsroom.js', 'src/editoriale.js', 'tools/*editoriale*', 'tools/redazione.mjs', '.github/workflows/redazione.yml']
+    paths: ['src/giornale.js', 'site/temi.js', 'src/newsroom.js', 'src/editoriale.js', 'tools/*editoriale*', 'tools/redazione.mjs', '.github/workflows/redazione.yml']
 
 permissions:
   contents: read
@@ -36,6 +36,22 @@ jobs:
             data/events.json
             tests/newsroom.test.js
             site/redazione-model.js
+            site/temi.js
+            site/articoli.js
+            site/sofia.js
+            tests/giornale.test.js
+            data/macro.json
+            data/series/fx.USD.json
+            data/series/fx.CHF.json
+            data/series/fx.CAD.json
+            data/series/fx.AUD.json
+            data/series/fx.GBP.json
+            data/series/fx.NZD.json
+            data/series/fx.JPY.json
+            data/series/ctx.GOLD.json
+            data/series/ctx.SP500.json
+            data/series/y2.USD.json
+            data/series/y2.EUR.json
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
@@ -44,7 +60,7 @@ jobs:
       - name: Dipendenze e verifiche
         run: |
           npm ci --no-audit --ignore-scripts
-          node --test tests/newsroom.test.js tests/editoriale.test.js
+          node --test tests/newsroom.test.js tests/editoriale.test.js tests/giornale.test.js
       - name: Leggi ultima edizione pubblica
         run: |
           set -eu
@@ -71,6 +87,11 @@ jobs:
           git config user.name "Easy Finance"
           git config user.email "actions@users.noreply.github.com"
           git add -- redazione.json
+          if node "$GITHUB_WORKSPACE/tools/archivia-editoriale.mjs" .; then
+            git add -- articoli
+          else
+            echo "::warning::Archivio non aggiornato. Proseguo con il flusso delle notizie."
+          fi
           if git diff --cached --quiet; then exit 0; fi
           git commit -qm "Notizie $(date -u +%FT%RZ)"
           git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/redazione-data
@@ -97,6 +118,11 @@ jobs:
           set -eu
           cd "$RUNNER_TEMP/edizione"
           git add -- redazione.json
+          if node "$GITHUB_WORKSPACE/tools/archivia-editoriale.mjs" .; then
+            git add -- articoli
+          else
+            echo "::warning::Archivio non aggiornato. Proseguo con il flusso delle notizie."
+          fi
           if git diff --cached --quiet; then exit 0; fi
           git commit -qm "Letture editoriali $(date -u +%FT%RZ)"
           git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/redazione-data

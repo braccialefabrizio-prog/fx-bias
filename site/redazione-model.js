@@ -160,14 +160,14 @@ export function drafts(s,personal='') {
   const headline=s.ai&&s.g.caseStudy?'':s.title;
   const telegram=join('EASY FINANCE  /  '+s.topic.toUpperCase(),s.ai?.domanda,headline,original,...s.bullets,opinion,footer);
   const call='Su Telegram trovi il confronto completo. Cerca Easy Finance · Dietro il cambio.';
-  const hook=s.g?s.why:s.title;
+  const hook=s.g||s.article?s.why:s.title;
   const story=s.g?join(s.g.caseStudy&&s.ai?s.base:s.title,original,s.ai?.lettura,s.evidence||s.reversal||s.lead):s.base;
   const tiktok=join(hook,story,opinion,s.stamp,call,s.foot+' · Analisi informativa.');
   const instagram=join(s.ai?.domanda,s.g?.caseStudy&&s.ai?s.base:s.title,original,s.g?s.lead:s.base,s.g?s.follow:s.lead,opinion||s.focus,s.ai?.verifica||s.note,s.check,call,s.sourceLine+' · Analisi informativa.');
   const voice=join(hook,s.g&&!(s.g.caseStudy&&s.ai)?s.title:s.base,personal.trim()||s.focus,s.evidence||s.reversal||s.lead,s.ai?.verifica||s.check,call);
   const poll=s.g?'Il primo movimento durerà fino a domani?':'Vuoi un approfondimento su questo tema?';
   const storyNote=join(s.ai?.domanda,opinion,'Sondaggio',s.window===1440?'Quale grafico ti ha sorpreso di più?':poll,s.window===1440?'Oro · Petrolio · Valute · Borse':'Sì · No · Non so', 'Nella seconda storia aggiungi il link al tuo canale Telegram.');
-  const newsletter=join('Dietro il cambio',s.stamp,s.ai?.domanda,headline,original,...s.bullets,opinion,'Easy Finance  /  Fabrizio Bracciale',footer);
+  const newsletter=join('Dietro il cambio',s.stamp,s.ai?.domanda,headline,original,...(s.article?[s.longText]:s.bullets),opinion,'Easy Finance  /  Fabrizio Bracciale',footer);
   const follow=join('RIFACCIAMO IL CONTO',s.title,s.stamp,s.ai?.verifica,s.lead,s.follow,s.evidence||s.reversal,s.note,opinion,footer);
   return {Telegram:telegram,TikTok:tiktok,Instagram:instagram,Storie:storyNote,Newsletter:newsletter,Voce:voice,Verifica:follow};
 }
@@ -175,6 +175,17 @@ export function drafts(s,personal='') {
 export function cards(s,personal='') {
   const lines=s.bullets, last='Su Telegram, la lettera completa e i prossimi controlli. Cerca Easy Finance.';
   const c=(kicker,head,body,frame=null)=>({kicker,head,body,frame});
+  if(s.article?.chart){
+    const a=s.article;
+    const intro=c(a.theme,a.title,a.deck);
+    const figure=c('Il confronto',a.chart.title,s.chartTitle,'article');
+    const note=c('La lettura',personal.trim()?'La mia lettura':a.sections[0][0],personal.trim()||a.sections[0][1][0]);
+    const question=c(a.theme,s.why,'Quale dato controlleresti per primo?');
+    const end=c('Dietro il cambio',a.sections.at(-1)[0],a.sections.at(-1)[1][0]);
+    const more=c('Easy Finance','Continua su Telegram','Su Dietro il cambio trovi l’articolo con i grafici interattivi e le fonti.');
+    return {Telegram:[c(a.theme,a.title,s.chartTitle,'article')],TikTok:[question,intro,figure,note,more],
+      Instagram:[intro,figure,note,end,more],Storie:[question,figure],Newsletter:[intro]};
+  }
   const row=s.g&&s.window;
   const intro=c(s.topic,s.ai?.domanda||s.title,s.ai?s.g.caseStudy?s.base:s.title:s.g?'I prezzi prima e dopo la pubblicazione.':s.base);
   const fig=c('Il confronto',row?'Dopo '+duration(s.first):'Il primo dato',row?'Rispetto all’ultimo minuto chiuso prima del riferimento.':s.lead||s.base,s.first);

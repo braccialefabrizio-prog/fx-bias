@@ -1,4 +1,5 @@
 // I numeri e la selezione delle coppie sono calcolati dal desk, mai dal modello linguistico.
+import {category} from '../site/temi.js';
 import {createHash} from 'node:crypto';
 export const MODEL='Qwen3.5 4B';
 const VERSION='ef-3';
@@ -203,6 +204,35 @@ function review(g,used){
   uniqueHook(g,used);
 }
 
+// Incipit separato dai fatti e dalle quotazioni. Se viene scartato, la scheda conserva la lettura.
+const narrative={
+  'Forex':'chi deve saldare una fattura in valuta estera',
+  'Azioni singole':'un azionista che confronta la sua società con le concorrenti',
+  'Oro':'un risparmiatore che valuta in euro un’oncia quotata in dollari',
+  'Rendimenti':'chi confronta una vecchia obbligazione con una di nuova emissione',
+  'Geopolitica':'un gestore che vuole ridurre il rischio, oppure vuole aspettare conferme',
+  'Macroeconomia':'un analista che distingue il dato pubblicato da quello atteso',
+  'Curiosità':'un risparmiatore che confronta due indici espressi in valute diverse'
+};
+const keyword={
+  Forex:/valuta|cambio|euro|dollaro|sterlin|yen/i,'Azioni singole':/aziend|azion|società|titol|utili|settore/i,
+  Oro:/oro|oncia|lingott/i,Rendimenti:/titol|obbligaz|rendiment|cedol/i,
+  Geopolitica:/rischi|incertezz|protezione|tension|prudenz|rifugio/i,
+  Macroeconomia:/attes|tass[io]|dat[oi]|consenso|prevision|prezz|inflazion/i,
+  Curiosità:/indic[ei]|valut|cambi|classifica/i
+};
+export function opening(value,section,sources=[]){
+  if(typeof value!=='string'||unsafe.test(value)||forbidden.test(value))return;
+  const t=clean(value);
+  if(!Object.hasOwn(keyword,section)||!keyword[section].test(t)||t.length<82||t.length>330)return;
+  if(!/^(Immagina |Immaginiamo |Chi |Un |Una |Se |Per chi |Per un )[^.!?]+\.\s+[^.!?]+[.?]$/.test(t))return;
+  if(/[^.!?]\s+\p{Lu}|\b(?:oggi|ieri|domani|sempre|mai|devi|dovresti|garanzia|certamente|sicur[oa]|avvenuto|successo|stato|stata|hanno|detto|prevediamo|scommetti|guadagni|attacc\w*|guerra|esplos\w*)\b|[«»"“”]/u.test(t))return;
+  const src=sources.flatMap(s=>[s.titolo||'',s.sintesi||'']).join(' ').toLowerCase();
+  const tokens=t.toLowerCase().split(/\s+/);
+  for(let i=8;i<=tokens.length;i++)if(src.includes(tokens.slice(i-8,i).join(' ')))return;
+  return t;
+}
+
 const signature=g=>digest([VERSION,g.id,g.at,g.title,g.it,g.area,g.topic,lens(g).pair]);
 function inputFor(g,rows){
   const {pair}=lens(g);
@@ -221,7 +251,8 @@ function inputFor(g,rows){
       if(items.length===2)break;
     }
   }
-  return {tema:g.topic,area:g.area,materiale:items,cambio:pairLabel(pair),traccia:angles[angle(g)],...(angle(g)==='Energia'?{condizione:'Il prezzo del greggio sale e resta alto. Il Canada è un esportatore.'}:{})};
+  const rubrica=category(g);
+  return {tema:g.topic,area:g.area,materiale:items,...(g.caseStudy?{}:{rubrica,esempio:narrative[rubrica]}),cambio:pairLabel(pair),traccia:angles[angle(g)],...(angle(g)==='Energia'?{condizione:'Il prezzo del greggio sale e resta alto. Il Canada è un esportatore.'}:{})};
 }
 // In archivio resta l'ipotesi originale. Le misure e il quadro FX si aggiornano a parte.
 export function planEdition(feed,latest,rows=[],now=Date.now(),limit=12){
@@ -230,6 +261,7 @@ export function planEdition(feed,latest,rows=[],now=Date.now(),limit=12){
   for(const g of feed.groups){
     g.desk=deskContext(g,latest,now);
     const key=signature(g);
+    if(g.ai?.incipit&&!opening(g.ai.incipit,category(g)))delete g.ai.incipit;
     if(g.ai?.key===key&&checkCopy(g.ai.copy)&&g.ai.model===MODEL&&!weakCopy(g,g.ai.copy)){
       review(g,used);
       if(g.ai)continue;
@@ -256,11 +288,14 @@ const system=[
   'Esempio per una notizia sui salari britannici. domanda «Perché la sterlina dovrebbe guardare alle buste paga?» lettura «Se la pressione sui salari nel Regno Unito durasse, la banca centrale potrebbe avere meno spazio per tagliare i tassi, con possibili riflessi sulla sterlina.»'
 ].join(' ');
 export async function infer(data,seed=13,request=fetch){
+  const extended=!!data.esempio;
+  const format=extended?{...schema,required:[...generated,'incipit'],properties:{...schema.properties,incipit:{type:'string'}}}:schema;
+  const instruction=extended?system+' incipit: apri l’articolo con due brevi frasi italiane su un caso ipotetico e quotidiano, ispirato al campo esempio. Inizia con Immagina. Una domanda finale è benvenuta. Non citare nomi propri, cronaca, cifre, consigli, citazioni o parole della fonte. Mostra un dubbio concreto diverso da domanda e lettura. Esempio di forma «Immagina di avere una fattura in dollari da pagare il mese prossimo. Quanto ti costerebbe se il cambio si muovesse prima della scadenza?»':system;
   const r=await request('http://127.0.0.1:18786/v1/chat/completions',{
     method:'POST',signal:AbortSignal.timeout(85000),headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({model:'easy-finance',messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(data)}],
-      temperature:.3,top_p:.88,seed,max_tokens:185,stream:false,chat_template_kwargs:{enable_thinking:false},
-      response_format:{type:'json_schema',json_schema:{name:'redazione',strict:true,schema}}})
+    body:JSON.stringify({model:'easy-finance',messages:[{role:'system',content:instruction},{role:'user',content:JSON.stringify(data)}],
+      temperature:.3,top_p:.88,seed,max_tokens:extended?300:185,stream:false,chat_template_kwargs:{enable_thinking:false},
+      response_format:{type:'json_schema',json_schema:{name:'redazione',strict:true,schema:format}}})
   });
   if(!r.ok)throw Error('Modello non disponibile');
   const choice=(await r.json()).choices?.[0];
@@ -272,12 +307,17 @@ export async function editEdition(feed,tasks,generate=infer,{now=Date.now,deadli
   for(const task of tasks){
     const g=feed.groups.find(x=>x.id===task.id);
     if(!g||signature(g)!==task.key||g.ai||now()+5000>=deadline)continue;
-    let copy;
-    try{copy=formatCopy(await generate(task.data,g.retry?.attempts?41:13),g);}
+    let copy,intro;
+    try{
+      const answer=await generate(task.data,g.retry?.attempts?41:13);
+      copy=formatCopy(answer,g);
+      intro=opening(answer?.incipit,task.data.rubrica,task.data.materiale);
+    }
     catch{break;}
     if(copy){
       g.ai={model:MODEL,key:task.key,at:new Date(now()).toISOString(),copy,generated:copy.lettura===angles.Energia?'domanda':copy.domanda===questions[angle(g)]?'lettura':'entrambe'};
       review(g,used);
+      if(g.ai&&intro&&!feed.groups.some(x=>x.ai?.incipit===intro))g.ai.incipit=intro;
     }
     if(g.ai){
       delete g.retry;

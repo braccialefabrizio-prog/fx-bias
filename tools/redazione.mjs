@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { FEEDS, MARKETS, WINDOWS, parseFeed, groupNews, measure, quoteIndex } from '../src/newsroom.js';
 
+import {journal} from '../src/giornale.js';
 import {planEdition} from '../src/editoriale.js';
 const hour=3600_000;
 async function read(feed) {
@@ -68,6 +69,8 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   let latest=null;
   try { latest=JSON.parse(readFileSync('site/data/latest.json','utf8')); }catch{ console.warn('Desk non disponibile'); }
   const next=await collect({previous,calendar,latest,queue});
+  try{ next.journal=await journal({previous:previous?.journal}); }
+  catch{ next.journal=previous?.journal;console.warn('::warning::Giornale, mantengo le ultime serie disponibili.'); }
   if(process.env.EF_QUEUE)writeFileSync(process.env.EF_QUEUE,JSON.stringify(queue),{mode:0o600});
   if(process.env.GITHUB_OUTPUT&&process.env.EF_QUEUE)writeFileSync(process.env.GITHUB_OUTPUT,'pending='+queue.length+'\n',{flag:'a'});
   console.log('IA editoriale',next.editorial.ready,'pronte,',queue.length,'da elaborare in questo ciclo');
