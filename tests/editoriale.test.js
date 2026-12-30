@@ -122,3 +122,25 @@ test('recupera più storie dopo una pausa e conserva il limite di carico',()=>{
   const f={groups:Array.from({length:20},(_,i)=>({...build().groups[0],id:String(i)}))};
   assert.equal(planEdition(f,latest,[row],now).length,12);assert.equal(f.editorial.queued,20);
 });
+
+test('un titolo del modello che attribuisce un attacco sparisce anche dalle vecchie schede',async()=>{
+  const f=await article(),g=f.groups[0];
+  g.ai.copy.domanda='Perché lo yen potrebbe beneficiare di un attacco agli Usa?';
+  planEdition(f,latest,[row],now);
+  assert.equal(g.ai.generated,'lettura');
+  assert.doesNotMatch(g.ai.copy.domanda,/attacco agli Usa/i);
+  assert.equal(g.ai.copy.lettura,text.lettura);
+});
+test('in caso di ipotesi incoerente usa soltanto la domanda IA e segnala la provenienza',async()=>{
+  const f=build(),tasks=planEdition(f,latest,[row],now);
+  await editEdition(f,tasks,async()=>({...text,lettura:'Se i due paesi si avvicinassero, chi cerca protezione potrebbe orientarsi verso lo yen.'}),{now:()=>now});
+  const g=f.groups[0];assert.equal(g.ai.generated,'domanda');assert.equal(g.ai.copy.domanda,text.domanda);
+  assert.doesNotMatch(g.ai.copy.lettura,/avvicinassero/);
+  assert.equal(planEdition(f,latest,[row],now).length,0);
+});
+test('un testo estraneo alla fonte non si trasforma in una lettura IA con due parti standard',async()=>{
+  const f=build(),tasks=planEdition(f,latest,[row],now);
+  await editEdition(f,tasks,async()=>({domanda:'Perché lo yen potrebbe beneficiare di un attacco agli Usa?',lettura:'Se un aereo entra in airspace esteri, chi cerca sicurezza potrebbe preferire lo yen.'}),{now:()=>now});
+  assert.equal(f.groups[0].ai,undefined);
+  assert.equal(f.editorial.ready,0);
+});
