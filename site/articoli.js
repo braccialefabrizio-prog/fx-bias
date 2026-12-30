@@ -1,6 +1,6 @@
 import {sofia} from './sofia.js';
-import {category,themes} from './temi.js';
-import {newsStory,day,clock,percent,duration,periods,urlOK} from './redazione-model.js?v=giornale1';
+import {category,themes,instruments,focusMarkets} from './temi.js?v=giornale2';
+import {newsStory,day,clock,percent,duration,periods,urlOK} from './redazione-model.js?v=giornale2';
 
 export const num=(v,n=2)=>Number(v).toLocaleString('it-IT',{maximumFractionDigits:n});
 export const signed=(v,n=2)=>(v>.000001?'+':v<-.000001?'−':'')+num(Math.abs(v),n);
@@ -162,8 +162,50 @@ function macroArticle(r){
       ]]
     ],refs:[['Pubblicazione statistica · '+indicator,r.source],['Consenso e revisioni · archivio Easy Finance',data+'macro.json']]};
 }
+// I prezzi degli strumenti obbligazionari non sono rendimenti. Sulle azioni
+// si confrontano esclusivamente titolo e mercato osservati alla stessa ora.
+function marketContext(g,theme,windows,markets){
+  const title=g.it||g.title;
+  if(theme==='Rendimenti'){
+    if(/btp.*bund|spread/i.test(title))return ['La distanza può cambiare anche se il BTP resta fermo',[
+      'Per calcolare lo spread si sottrae il rendimento tedesco da quello italiano sulla stessa scadenza. Se il primo sale e il secondo resta fermo, il differenziale si restringe.',
+      'Un restringimento, da solo, dice poco sul costo dei nuovi prestiti per l’Italia. Per quello guarderei il livello a cui il Tesoro riesce a finanziarsi nella prossima asta.',
+      'Nel grafico le barre Euro Bund e US T-Bond, quando disponibili, rappresentano variazioni dei prezzi degli strumenti. Lo spread BTP-Bund si misura invece in punti base e qui manca la coppia di rendimenti necessaria per ricostruirlo minuto per minuto.'
+    ]];
+    return ['Una cedola fissa può valere di meno',[
+      'Se una nuova emissione offre un rendimento più alto, chi rivende un titolo simile con una cedola più bassa può doverne ridurre il prezzo per trovare un compratore.',
+      'La durata cambia la sensibilità del prezzo. Il grafico misura variazioni di prezzo degli strumenti disponibili, espresse in percentuale. Per seguire i rendimenti in punti base serve una curva di riferimento sulla stessa scadenza.'
+    ]];
+  }
+  if(theme!=='Azioni singole')return;
+  const ids=focusMarkets(g);
+  const caption=[];
+  for(const id of ids.filter(k=>instruments[k])){
+    const base=id.endsWith('iteur')?'itaidxeur':'usa500idxusd';
+    const value=(w,k)=>w.rows.find(([n])=>n===markets[k])?.[1];
+    const w=windows.findLast(w=>[id,base].every(k=>Number.isFinite(value(w,k))));
+    if(!w)continue;
+    const diff=value(w,id)-value(w,base);
+    caption.push('A '+w.label+' dal lancio, '+markets[id]+' segna '+percent(value(w,id))+' e '+markets[base]+' '+percent(value(w,base))+'. Il divario fra le due variazioni è di '+num(Math.abs(diff),3)+' punti percentuali.');
+  }
+  if(!caption.length)caption.push('Non abbiamo una coppia di prezzi simultanei per titolo e indice. Le variazioni degli indici descrivono il contesto di mercato e non misurano il risultato della singola azione.');
+  if(/cede|cessione|rileva|acquisi|joint venture|fusione/i.test(title))return ['Quanto vale la quota che cambia di mano?',[
+    'Chi vende una partecipazione può incassare subito e risparmiarsi investimenti futuri. Rinuncia però anche alla propria parte degli eventuali utili. Il prezzo dell’operazione è solo il primo termine del confronto.',
+    'Nel prossimo bilancio cercherei quanto denaro è entrato davvero e quali impegni sono rimasti a carico della società. È una distinzione importante se l’accordo riguarda uno stabilimento che richiede ancora investimenti.',...caption]];
+  if(/hack|violazione|informatic|furto|stolen/i.test(title))return ['Dove cercare il costo di un incidente informatico',[
+    'Per un azionista il primo conto riguarda i costi per mettere in sicurezza i sistemi. Il secondo può richiedere mesi e riguarda eventuali ritardi nei prodotti o perdita di vantaggio sui concorrenti.',
+    'Per distinguere le due cose seguirei le comunicazioni della società, le spese straordinarie e le date di consegna già indicate ai clienti.',...caption]];
+  if(/contratt|commessa/i.test(title))return ['Quanto del contratto finirà negli utili?',[
+    'Il valore di una commessa è spesso distribuito su più esercizi. Prima di tradurlo in utili servono almeno il calendario dei lavori e un’idea dei costi che l’azienda dovrà sostenere.',
+    'Gli anticipi dei clienti e le scadenze dei pagamenti possono far arrivare la liquidità molto prima o molto dopo i ricavi iscritti a bilancio.',...caption]];
+  return ['Quanto si è mosso il resto del mercato?',[...caption,
+    'Per isolare il peso della notizia confronterei la società anche con i concorrenti diretti. Un movimento che si ritrova in tutto il settore lascia aperta una spiegazione diversa da quella legata alla singola azienda.']];
+}
+
 function eventArticle(g,markets){
-  const s=newsStory(g,markets),theme=category(g),primary=g.itSource||g.refs[0].source;
+  const theme=category(g),primary=g.itSource||g.refs[0].source;
+  const test={'Azioni singole':/utili|aziend|azion[ei]|titolo|società|settore|bilancio/i,Rendimenti:/tassi|titoli|obbligaz|rendiment/i,Oro:/oro|oncia|lingott/i}[theme];
+  const s=newsStory(g,markets,!test||test.test(g.ai?.copy?.lettura||''));
   const at=g.at,stamp=day(at)+' · '+clock(at),cuba=g.caseStudy;
   const rows=s.rows.slice().sort((a,b)=>Number(theme==='Oro'&&b.id==='xauusd')-Number(theme==='Oro'&&a.id==='xauusd'));
   const windows=periods.map((m,i)=>({m,label:duration(m),rows:rows.filter(r=>Number.isFinite(r.values[i])).map(r=>[r.label,r.values[i]])})).filter(w=>w.rows.length);
@@ -180,6 +222,8 @@ function eventArticle(g,markets){
     [cover,s.ai&&g.ai.incipit,origin+' Per misurare il movimento partiamo dalle '+clock(at)+' di Roma del '+day(at)+'.',
     g.refs.length<2&&!g.primary?'Per ora la ricostruzione dipende da una sola fonte.':g.refs.length>1?'Più articoli seguono la vicenda e potrebbero risalire allo stesso lancio.':''].filter(Boolean);
   const sections=[];
+  const context=marketContext(g,theme,windows,markets);
+  if(context)sections.push(context);
   if(cuba)sections.push(['Il petrolio ha due punti di partenza',[
     'A mezz’ora dal lancio il Brent quotava '+percent(g.windows[30]?.moves?.brentcmdusd)+' rispetto al minuto di riferimento. Reuters ha poi riportato per il future una variazione di seduta del −0,7%.',
     'La prima misura parte dalla mattina del 28, la seconda dalla chiusura precedente. Cambiano anche lo strumento e l’ora di arrivo. Si può risalire rispetto a un prezzo del mattino e finire comunque sotto la chiusura del giorno prima.',
@@ -192,23 +236,23 @@ function eventArticle(g,markets){
     sections.push(['Che cosa si vede sui prezzi',[
       details+' Fra le finestre disponibili, lo scostamento maggiore di '+who+' dal livello iniziale si osserva a '+peak[0]+' ('+percent(peak[1])+').',
       other&&align?'Nello stesso arco di '+last.label+', '+other[0]+' segna '+percent(other[1])+'. '+(end*other[1]<0?'I due prezzi si sono mossi in direzioni opposte.':'Ogni variazione è misurata rispetto allo stesso minuto di partenza.'):'',
-      theme==='Azioni singole'?'Queste misure descrivono il mercato generale. La variazione del singolo titolo va verificata sulla sua quotazione.':''
+      theme==='Rendimenti'?'Il segno della variazione di un prezzo obbligazionario può essere opposto a quello del suo rendimento.':''
     ].filter(Boolean).map(t=>t.trim())]);
   }
   if(s.ai||s.evidence||cuba)sections.push([s.ai?.domanda||'Che cosa è successo ai beni rifugio?',[
-    s.ai?.lettura,s.evidence||s.reversal,s.ai?.verifica,
+    s.ai?.lettura,test?s.reversal:s.evidence||s.reversal,test?'':s.ai?.verifica,
     cuba?'Per verificare la tenuta del primo movimento confronto i prezzi a distanza di 24 ore con la stessa base di partenza, lasciando a parte il dato di chiusura.':''
   ].filter(Boolean)]);
   if(s.desk&&['Forex','Macroeconomia','Geopolitica'].includes(theme))sections.push(['Il quadro di '+s.desk.pair,[s.desk.full,'La fotografia del desk è datata e può essere successiva al lancio. I dati sul posizionamento descrivono un orizzonte diverso dai primi minuti della notizia.']]);
   sections.push(['Che cosa resta da verificare',[
     g.overlaps?.length?'Nella mezz’ora prima o dopo la pubblicazione figurano anche '+g.overlaps.join(', ')+'.':'',
-    s.ai?'':s.context,last?.m===1440?'':s.check,
+    s.ai||context?'':s.context,last?.m===1440?'':s.check,
     'La pubblicazione può seguire il fatto e la prima reazione degli operatori. Il confronto misura ciò che è accaduto in quell’intervallo. Per stabilirne la causa servono altre evidenze.'
   ].filter(Boolean)]);
   return {id:'news-'+g.id,theme,stamp,at,by:primary,kind:cuba?'Caso di studio':!last?'In attesa di dati':s.ai?'Lettura IA':'In breve',
-    original:g.id,ai:!!s.ai,title:cuba?'USA e Cuba, perché il Brent è salito e ha chiuso in calo':s.title,deck:cover,intro,sections,question:s.why,
+    original:g.id,ai:!!s.ai,title:cuba?'USA e Cuba, perché il Brent è salito e ha chiuso in calo':s.title,deck:cover,intro,sections,question:context?.[0]||s.why,
     tickers:last?.rows.slice(0,2)||[],period:last?'Dal lancio · '+last.label:'',refs:g.refs.map(r=>[r.source,r.url]),
-    chart:last?{type:'event',title:'I mercati dopo la pubblicazione',windows,caption:'Dukascopy, prezzi bid al minuto. Base comune del '+stamp+' (ora di Roma). Sono visibili solo gli strumenti con prezzi confrontabili. Le finestre più lunghe possono includere altri eventi.'}:null};
+    chart:last?{type:'event',title:theme==='Rendimenti'?'Prezzi di mercato dopo il lancio':theme==='Azioni singole'?'Titoli e indici con prezzi disponibili':'I mercati dopo la pubblicazione',windows,caption:'Dukascopy, prezzi bid al minuto. Base comune del '+stamp+' (ora di Roma). Sono visibili solo gli strumenti con prezzi confrontabili. Le finestre più lunghe possono includere altri eventi.'}:null};
 }
 // Confronto a rotazione. Per chi parte con euro conta il reciproco della quotazione BCE.
 export function currencyRace(series,date){

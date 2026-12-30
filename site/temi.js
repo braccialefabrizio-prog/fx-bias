@@ -14,3 +14,36 @@ export function category(g){
   if(g.primary)return themes[5];
   return subject(g.it||g.title)||themes[5];
 }
+
+// I dati aggiuntivi si raccolgono solo se c'è una notizia pertinente.
+// Per i titoli privi di corrispondenza certa si mostra il mercato di riferimento.
+const securities=[
+  ['nvdaususd','Nvidia',/\b(nvidia|nvda)\b/i],
+  ['msftususd','Microsoft',/\b(microsoft|msft)\b/i],
+  ['aaplususd','Apple',/\b(apple|aapl)\b/i],
+  ['googlususd','Alphabet A',/\b(google|alphabet|googl)\b/i],
+  ['tslaususd','Tesla',/\b(tesla|tsla)\b/i],
+  ['amznususd','Amazon',/\b(amazon|amzn)\b/i],
+  ['nflxususd','Netflix',/\b(netflix|nflx)\b/i],
+  ['raceiteur','Ferrari',/\bferrari\b/i],
+  ['eneliteur','Enel',/\benel\b/i],
+  ['eniiteur','Eni',/\beni\b/i],
+  ['spmiteur','Saipem',/\bsaipem\b/i],
+  ['ispiteur','Intesa Sanpaolo',/\bintesa sanpaolo\b/i],
+  ['ucgiteur','UniCredit',/\bunicredit\b/i]
+];
+export const instruments=Object.fromEntries(securities.map(([id,name])=>[id,name]));
+export const contextual={...instruments,eusidxeur:'EU Stocks 50',itaidxeur:'Italy 40',bundtreur:'Euro Bund',ustbondtrusd:'US T-Bond'};
+export function focusMarkets(g){
+  const t=g.it||g.title,theme=category(g);
+  if(theme==='Azioni singole'){
+    const ids=securities.filter(([, ,pattern])=>pattern.test(t)).map(([id])=>id);
+    const italy=ids.some(id=>id.endsWith('iteur'))||/stellantis|piazza affari|milano|officina stellare|mps|telecom italia/i.test(t);
+    const us=ids.some(id=>id.endsWith('ususd'))||/wall street|nasdaq/i.test(t);
+    return [...ids,...(italy?['itaidxeur','eusidxeur']:us?['usatechidxusd','usa500idxusd']:['eusidxeur','usa500idxusd'])];
+  }
+  if(theme==='Rendimenti')return /treasur|usa\b|america/i.test(t)?['ustbondtrusd','bundtreur']:['bundtreur','ustbondtrusd'];
+  if(theme==='Oro')return ['xauusd','dollaridxusd','eurusd'];
+  if(theme==='Forex'&&/yen|jpy/i.test(t))return ['usdjpy','dollaridxusd'];
+  return [];
+}

@@ -1,7 +1,7 @@
 import {ranking} from './sofia.js';
-import {linePath} from './grafici.js';
-import {lineValues,signed,num} from './articoli.js';
-import {day,clock,percent,duration,periods,urlOK} from './redazione-model.js?v=giornale1';
+import {linePath} from './grafici.js?v=giornale2';
+import {lineValues,signed,num} from './articoli.js?v=giornale2';
+import {day,clock,percent,duration,periods,urlOK} from './redazione-model.js?v=giornale2';
 
 const ink='#101215', paper='#faf8f2',orange='#ff772e', dark='#b54008';
 const sans='Inter, Arial, sans-serif', serif='Georgia, "Times New Roman", serif', mono='monospace';

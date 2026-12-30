@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const MIN=60_000, H=60*MIN;
 const iso = t=>new Date(t).toISOString();
 const idOf = url=>createHash('sha256').update(url).digest('hex').slice(0,16);
-import {subject} from '../site/temi.js';
+import {subject,contextual,focusMarkets} from '../site/temi.js';
 export const FEEDS = [
   ['RaiNews','https://www.rainews.it/rss/esteri'],
   ['RaiNews','https://www.rainews.it/rss/economiaefinanza'],
@@ -182,12 +182,13 @@ export function measure(groups,quotes,calendar,now=Date.now()) {
       ...calendar.filter(e=>e.impact==='high'&&hoursBetween(e.time_utc,g.at)<=.5).map(e=>e.ccy+' · '+e.title),
       ...groups.filter(e=>e.id!==g.id&&hoursBetween(e.at,g.at)<=.5).map(e=>e.topic+(e.area?' · '+e.area:''))
     ].filter((v,i,all)=>all.indexOf(v)===i).slice(0,6);
+    const related=focusMarkets(g);
     for(const n of WINDOWS){
       const end=start+n*MIN;
       if(end>now)continue;
       const w=g.windows[n]??={from:iso(start),to:iso(end),moves:{}};
       for(const [instrument,index] of Object.entries(quotes)){
-        if(w.moves[instrument]!=null||!MARKETS[instrument])continue;
+        if(w.moves[instrument]!=null||(!MARKETS[instrument]&&!(contextual[instrument]&&related.includes(instrument))))continue;
         const pre=index(start), post=index(end);
         if(pre>0&&post>0)w.moves[instrument]=+((post/pre-1)*100).toFixed(4);
       }

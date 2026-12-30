@@ -1,7 +1,7 @@
 import {esc} from './format.js';
-import {lineValues,num,signed} from './articoli.js';
+import {lineValues,num,signed} from './articoli.js?v=giornale2';
 import {ranking} from './sofia.js';
-import {day,percent} from './redazione-model.js?v=giornale1';
+import {day,percent} from './redazione-model.js?v=giornale2';
 
 const tabs=(list,value,action)=>'<div class="mg-switch">'+list.map(([key,label])=>'<button type="button" data-'+action+'="'+esc(key)+'" aria-pressed="'+(String(key)===String(value))+'">'+esc(label)+'</button>').join('')+'</div>';
 const colors=['var(--mg-a)','var(--mg-b)'];

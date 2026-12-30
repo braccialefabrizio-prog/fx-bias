@@ -1,8 +1,8 @@
-import {bindJournal} from './giornale.js';
-import {articleStory,magazine} from './articoli.js';
+import {bindJournal} from './giornale.js?v=giornale2';
+import {articleStory,magazine} from './articoli.js?v=giornale2';
 import {esc,rome} from './format.js';
-import {channels,day,clock,newsStory,deskStories,drafts,cards,urlOK,duration,percent,periods} from './redazione-model.js?v=giornale1';
-import {draw,letter,editionZip,makePDF,save,savePng} from './redazione-export.js?v=giornale1';
+import {channels,day,clock,newsStory,deskStories,drafts,cards,urlOK,duration,percent,periods} from './redazione-model.js?v=giornale2';
+import {draw,letter,editionZip,makePDF,save,savePng} from './redazione-export.js?v=giornale2';
 
 const feedURL='https://raw.githubusercontent.com/braccialefabrizio-prog/fx-bias/redazione-data/redazione.json';
 const archive=new Map();

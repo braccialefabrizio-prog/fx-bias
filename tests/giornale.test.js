@@ -113,3 +113,27 @@ test('l’archivio mantiene i link dopo la rotazione del feed e conserva solo te
     assert.doesNotMatch(file,/APPUNTO RISERVATO/);
   }finally{rmSync(folder,{force:true,recursive:true});}
 });
+
+import {focusMarkets,contextual} from '../site/temi.js';
+import {MARKETS,measure} from '../src/newsroom.js';
+test('confronto intraday fra azione e indice pertinente, senza inserire azioni in notizie estranee',()=>{
+  const equity={...news,id:'s1',title:'Saipem ottiene un contratto',topic:'Mercati',windows:{}};
+  const gold={...news,id:'s2',title:'Prezzo oro in calo',topic:'Mercati',windows:{}};
+  const reference=Math.floor(Date.parse(news.at)/60000)*60000;
+  const price=v=>t=>t===reference?100:t===reference+300000?100+v:null;
+  measure([equity,gold],{itaidxeur:price(1),spmiteur:price(2),xauusd:price(3)},[],reference+400000);
+  assert.deepEqual(equity.windows[5].moves,{itaidxeur:1,spmiteur:2,xauusd:3});
+  assert.deepEqual(gold.windows[5].moves,{xauusd:3});
+  const all=magazine({groups:[equity,gold],markets:{...MARKETS,...contextual}});
+  const a=all.find(x=>x.original==='s1');
+  assert.match(body(a),/Saipem segna \+2,00% e Italy 40 \+1,00%/);
+  assert.deepEqual(a.tickers,[['Saipem',2],['Italy 40',1]]);
+  assert.ok(!body(a).includes('Non abbiamo'));
+  assert.ok(!JSON.stringify(all.find(x=>x.original==='s2').chart).includes('Saipem'));
+});
+test('prezzi dei contratti obbligazionari separati dallo spread e dai rendimenti',()=>{
+  const g={...news,title:'Spread tra Btp e Bund in calo',topic:'Mercati'};
+  assert.deepEqual(focusMarkets(g),['bundtreur','ustbondtrusd']);
+  const a=magazine({groups:[g],markets:MARKETS}).at(-1);
+  assert.match(body(a),/spread BTP-Bund si misura invece in punti base/);
+});

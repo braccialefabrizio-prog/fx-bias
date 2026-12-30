@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { FEEDS, MARKETS, WINDOWS, parseFeed, groupNews, measure, quoteIndex } from '../src/newsroom.js';
 
+import {contextual,focusMarkets} from '../site/temi.js';
 import {journal} from '../src/giornale.js';
 import {planEdition} from '../src/editoriale.js';
 const hour=3600_000;
@@ -38,10 +39,14 @@ export async function collect({previous=null,calendar=[],latest=null,queue=[],no
     health.push(report);
   });
   const groups=groupNews(rows.sort((a,b)=>a.url.localeCompare(b.url)),previous?.groups||[],now);
-  const instruments=Object.keys(MARKETS), missing=[];
+  const markets={...MARKETS};
+  const relevant=new Map(groups.map(g=>[g,focusMarkets(g)]));
+  for(const ids of relevant.values())for(const id of ids)if(contextual[id])markets[id]=contextual[id];
+  const instruments=Object.keys(markets), missing=[];
   // Un solo scarico per strumento, anche se gli eventi si sovrappongono.
   await pool(instruments,2,async id=>{
     const todo=groups.filter(g=>{
+      if(!MARKETS[id]&&!relevant.get(g).includes(id))return false;
       const t=Date.parse(g.at);
       return now-t<=74*hour && WINDOWS.some(n=>t+n*60000<=now && g.windows[n]?.moves?.[id]==null);
     });
@@ -54,7 +59,7 @@ export async function collect({previous=null,calendar=[],latest=null,queue=[],no
     }catch{missing.push(id);}
   });
   measure(groups,quotes,calendar,now);
-  const edition={version:1,collected_at:new Date(now).toISOString(), generated_at:new Date(now).toISOString(), markets:MARKETS,
+  const edition={version:1,collected_at:new Date(now).toISOString(), generated_at:new Date(now).toISOString(), markets,
     sources:health.sort((a,b)=>a.url.localeCompare(b.url)),missing:missing.sort(),groups};
   queue.push(...planEdition(edition,latest,rows,now));
   return edition;

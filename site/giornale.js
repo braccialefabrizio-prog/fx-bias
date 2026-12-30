@@ -1,8 +1,8 @@
 import {esc,rome} from './format.js';
-import {day,percent,urlOK} from './redazione-model.js?v=giornale1';
-import {slug,themes} from './temi.js';
-import {magazine,body,credit,lineValues,signed,num} from './articoli.js';
-import {bindChart,linePath} from './grafici.js';
+import {day,percent,urlOK} from './redazione-model.js?v=giornale2';
+import {slug,themes} from './temi.js?v=giornale2';
+import {magazine,body,credit,lineValues,signed,num} from './articoli.js?v=giornale2';
+import {bindChart,linePath} from './grafici.js?v=giornale2';
 
 const root='#redazione';
 const route=a=>root+'/art-'+a.id;
@@ -123,6 +123,7 @@ export function bindJournal(node,initial,backup,deepLink,fetchFeed,lookup){
       '<label>'+icon+'<input type="search" id="mg-search" placeholder="Cerca articoli" aria-label="Cerca negli articoli"></label></div>'+
       '<div id="mg-content"></div>';
     status(issue);listing();
+    if(!ready)$('#mg-time').textContent='Verifico l’ultima edizione…';
   }
   async function refresh(manual=false){
     if(!active||loading)return;

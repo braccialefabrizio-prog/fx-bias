@@ -85,7 +85,7 @@ async function route(keepPosition = false) {
     else if (h === 'amt') html = `<section class="band">${desk(L,true,selectedPairs.amt)}</section>`;
     else if (h === 'profili') html = profilesPage(await get('data/profiles.json').catch(() => null));
     else if (h === 'redazione') {
-      [redazione] = await Promise.all([import('./redazione.js?v=giornale1'),get('data/telegram.json').catch(()=>null),get('data/redazione.json').catch(()=>null),get('data/giornale.json').catch(()=>null)]);
+      [redazione] = await Promise.all([import('./redazione.js?v=giornale2'),get('data/telegram.json').catch(()=>null),get('data/redazione.json').catch(()=>null),get('data/giornale.json').catch(()=>null)]);
       html='<section class="band ef" id="ef-room" aria-label="Redazione Easy Finance"></section>';
     }
     else if (h === 'telegram') html = telegramPage(await get('data/telegram.json').catch(() => null));

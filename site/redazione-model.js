@@ -1,3 +1,4 @@
+import {contextual,focusMarkets} from './temi.js?v=giornale2';
 // Un dossier alimenta tutti i formati. I testi di Fabrizio restano sul suo dispositivo.
 export const periods=[5,30,120,1440];
 export const channels=['Telegram','TikTok','Instagram','Storie','Newsletter'];
@@ -20,7 +21,7 @@ export function marketRows(g,names) {
   })[g.topic]||['eurusd','dollaridxusd','usdjpy','xauusd','brentcmdusd','usatechidxusd'];
   const local=({'Bank of Japan':'usdjpy',Giappone:'usdjpy','Regno Unito':'gbpusd','Bank of England':'gbpusd',
     'Bank of Canada':'usdcad',Canada:'usdcad',RBA:'audusd',Australia:'audusd',Fed:'dollaridxusd',BCE:'eurusd'})[g.area];
-  return unique([local,...fav,...Object.keys(names)]).filter(id=>names[id]).map(id=>({
+  return unique([...focusMarkets(g),local,...fav,...Object.keys(names).filter(id=>!contextual[id])]).filter(id=>names[id]).map(id=>({
     id,label:names[id],values:periods.map(k=>g.windows[k]?.moves?.[id]??null)
   }));
 }
@@ -41,7 +42,19 @@ function asItalian(g){
   }
   if(g.refs[0]?.source==='BBC'){
     const s=g.title.toLowerCase();
+    // Titoli italiani curati per i singoli lanci, mai riutilizzati su un altro evento.
+    const italian={
+      '9c32e781adf6d172':'Google segnala il furto di codice durante un attacco informatico',
+      '6a01f58908504070':'Singapore, accuse a Megaspeed sul caso dei chip Nvidia',
+      'cced1adc806819f8':'Putin ammette l’ingresso di un missile russo nello spazio aereo finlandese',
+      '5cedb7b65d82018b':'Il presidente finlandese racconta alla BBC le scuse di Putin per il missile russo',
+      'b9ab2c5517a78d5e':'Attacco a Cuba, gli Stati Uniti difendono la propria posizione',
+      '9d4664d1af0e3002':'Cuba, la ricostruzione della BBC sulle ragioni dell’attacco statunitense',
+      'ecf1e93b7990a54f':'I funerali del comandante di Hezbollah nella ricostruzione della BBC'
+    };
+    if(Object.hasOwn(italian,g.id))return italian[g.id];
     const label=/missile/.test(s)?'Notizie sui missili':/ceasefire/.test(s)?'Sviluppi sulla tregua':/tariff/.test(s)?'Nuove indicazioni sui dazi':/inflation/.test(s)?'Dati sull’inflazione':/oil|tanker/.test(s)?'Mercato petrolifero':/attack|strike/.test(s)?'Sviluppi sul conflitto':g.topic;
+    if(label===g.topic&&!g.area)return 'Dalla BBC · '+g.title;
     return label+(g.area?' · '+g.area:'')+'. Quali mercati si sono mossi?';
   }
   return g.title;
